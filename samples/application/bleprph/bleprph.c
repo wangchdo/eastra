@@ -18,6 +18,12 @@
  *   bt adv on|off  start/stop connectable advertising
  *   bt info        sync state and identity address
  *
+ * The command's replies are printk (the user is waiting for them);
+ * what the stack does on its own -- controller sync, host resets,
+ * connect/disconnect, advertising restarts -- arrives from the host
+ * thread's callbacks and goes through the log subsystem as the
+ * 'bleprph' module (CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL).
+ *
  * See the Bluetooth subsystem Kconfig help for building/flashing
  * the network-core controller firmware.
  */
@@ -29,6 +35,7 @@
 #include <eas/app.h>
 #include <eas/bluetooth.h>
 #include <eas/config.h>
+#include <eas/log.h>
 #include <eas/shell.h>
 #include <eas/sys/printk.h>
 
@@ -37,6 +44,8 @@
 #include <host/ble_hs_id.h>
 #include <host/util/util.h>
 #include <services/gap/ble_svc_gap.h>
+
+EAS_LOG_REGISTER(bleprph, CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL);
 
 static bool bt_initialized;
 static bool bt_advertising;
@@ -63,7 +72,7 @@ static void bleprph_advertise(void)
 
 	rc = ble_gap_adv_set_fields(&fields);
 	if (rc != 0) {
-		printk("[bt] adv fields failed: %d\n", rc);
+		EAS_LOG_ERR(bleprph, "adv fields failed: %d", rc);
 		return;
 	}
 
@@ -75,14 +84,14 @@ static void bleprph_advertise(void)
 			       bleprph_gap_event, NULL);
 	if (rc == 0) {
 		bt_advertising = true;
-		printk("[bt] advertising as '%s'\n", ble_svc_gap_device_name());
+		EAS_LOG_INF(bleprph, "advertising as '%s'", ble_svc_gap_device_name());
 	} else if (rc == BLE_HS_EALREADY) {
 		/* Racing the sync callback's auto-start (e.g. 'bt adv
 		 * on' issued as the first command): advertising is
 		 * already running, so treat this as success. */
 		bt_advertising = true;
 	} else {
-		printk("[bt] adv start failed: %d\n", rc);
+		EAS_LOG_ERR(bleprph, "adv start failed: %d", rc);
 	}
 }
 
@@ -92,13 +101,13 @@ static int bleprph_gap_event(struct ble_gap_event *event, void *arg)
 
 	switch (event->type) {
 		case BLE_GAP_EVENT_CONNECT:
-			printk("[bt] %s: status=%d\n", "connect", event->connect.status);
+			EAS_LOG_INF(bleprph, "connect: status=%d", event->connect.status);
 			bt_advertising = false;
 			return 0;
 
 		case BLE_GAP_EVENT_DISCONNECT:
-			printk("[bt] disconnect: reason=%d, restarting advertising\n",
-			       event->disconnect.reason);
+			EAS_LOG_INF(bleprph, "disconnect: reason=%d, restarting advertising",
+				    event->disconnect.reason);
 			bleprph_advertise();
 			return 0;
 
@@ -122,25 +131,25 @@ static void bleprph_on_sync(void)
 	 * has one to advertise with. */
 	rc = ble_hs_util_ensure_addr(0);
 	if (rc != 0) {
-		printk("[bt] no identity address: %d\n", rc);
+		EAS_LOG_ERR(bleprph, "no identity address: %d", rc);
 		return;
 	}
 	rc = ble_hs_id_infer_auto(0, &bleprph_own_addr_type);
 	if (rc != 0) {
-		printk("[bt] cannot infer own address: %d\n", rc);
+		EAS_LOG_ERR(bleprph, "cannot infer own address: %d", rc);
 		return;
 	}
 
 	ble_hs_id_copy_addr(bleprph_own_addr_type, addr, NULL);
-	printk("[bt] synced, addr %02x:%02x:%02x:%02x:%02x:%02x\n", addr[5], addr[4], addr[3],
-	       addr[2], addr[1], addr[0]);
+	EAS_LOG_INF(bleprph, "synced, addr %02x:%02x:%02x:%02x:%02x:%02x", addr[5], addr[4],
+		    addr[3], addr[2], addr[1], addr[0]);
 
 	bleprph_advertise();
 }
 
 static void bleprph_on_reset(int reason)
 {
-	printk("[bt] host reset: %d\n", reason);
+	EAS_LOG_WRN(bleprph, "host reset: %d", reason);
 	/* Nothing survives a host reset: the controller has dropped
 	 * the advertising the callback below may still remember. */
 	bt_advertising = false;
@@ -163,7 +172,7 @@ static int bleprph_start(void)
 		return -1;
 
 	bt_initialized = true;
-	printk("[bt] host started, waiting for controller sync...\n");
+	EAS_LOG_INF(bleprph, "host started, waiting for controller sync...");
 	return 0;
 }
 

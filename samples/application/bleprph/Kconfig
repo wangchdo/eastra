@@ -16,4 +16,15 @@ config SAMPLE_BT_BLEPRPH
 	  available for manual control ('bt adv on|off', 'bt info').
 	  Only one application sample may be linked into an image.
 
+config SAMPLE_BT_BLEPRPH_LOG_LEVEL
+	int "BLE peripheral sample log module maximum level"
+	range 0 4
+	default LOG_DEFAULT_LEVEL
+	depends on SAMPLE_BT_BLEPRPH && LOG
+	help
+	  Compile-time ceiling for the bleprph log module (0 off, 1 err,
+	  2 wrn, 3 inf, 4 dbg): the stack's own state changes -- controller
+	  sync, host resets, connect/disconnect, advertising (re)starts.
+	  The 'bt' command's replies are printk and are not affected.
+
 endmenu
