@@ -265,34 +265,51 @@ here; identified as "JLink CDC UART Port" in Device Manager):
 > If neither port shows data: confirm the cable is on the **debug
 > port** (JLink OB) and the baud rate is 115200.
 
-### 5.2 Starting Bluetooth (app core shell)
+### 5.2 Starting Bluetooth
+
+The sample is an application sample: it brings the host up from
+`main()` at boot, so there is nothing to start by hand.  Right after
+reset the console shows the whole bring-up -- the log lines carry the
+tick in seconds, the level and the module:
 
 ```
-$ bt init
-[bt] network core released
-[bt] NimBLE host initialized
-[bt] host started, waiting for controller sync...
-$ [rpmsg] endpoint 'nrf_bt_hci' bound (addr 0x400)  <- RPMsg handshake done
-[bt] synced, addr c9:7a:09:a1:fb:e6                  <- controller sync
-[bt] advertising as 'eastra'                         <- advertising
+[eastra] nrf5340dk boot (armv8-m, 128 MHz)
+[eastra] main_entry... (armv8-m)
+$ [0.003] <I> bt_hci: network core released
+[0.003] <I> bt: NimBLE host initialized
+[0.003] <I> bleprph: host started, waiting for controller sync...
+[0.021] <I> ipc: endpoint 'nrf_bt_hci' bound (addr 0x400)  <- RPMsg handshake done
+[0.031] <I> bleprph: synced, addr cb:8c:a3:27:d0:a6       <- controller sync
+[0.032] <I> bleprph: advertising as 'eastra'               <- advertising
 
 $ bt info
 [bt] initialized=1 synced=1 advertising=1 name='eastra'
 ```
 
+`<W> bleprph: host reset: 19` repeating instead means the controller
+never answered (19 = `BLE_HS_ETIMEOUT_HCI`): see 6.1.
+
 Command overview:
 
 | Command | Effect |
 |---------|--------|
-| `bt init` | start host + release net core + establish the link (once; syncs and advertises automatically) |
-| `bt adv on` / `bt adv off` | manual advertising control |
+| `bt init` | bring up host + release net core + establish the link (a no-op once the sample did it at boot) |
+| `bt adv on` / `bt adv off` | manual advertising control (refused until the controller is synced) |
 | `bt info` | show init/sync/adv state and the device name |
+
+What the stack does on its own -- controller sync, host resets,
+connect/disconnect, advertising (re)starts -- arrives from the host
+thread's callbacks and is logged as the `bleprph` module
+(`CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL`; `log level bleprph wrn` hides
+the informational lines).  The `bt` command's replies are plain
+printk and are never filtered.
 
 ### 5.3 Phone verification
 
 Install **nRF Connect for Mobile** (or LightBlue) -> scan -> find
-**`eastra`** -> connect (the shell logs the connection; advertising
-restarts automatically after disconnect).
+**`eastra`** -> connect (the console logs `<I> bleprph: connect:
+status=0`, then `disconnect: reason=..., restarting advertising`;
+advertising restarts automatically after disconnect).
 
 > The current configuration has no pairing/encryption (NimBLE SM
 > needs mbedTLS, not vendored in this tree): advertising,
@@ -303,14 +320,15 @@ restarts automatically after disconnect).
 
 ## 6. Troubleshooting (field-tested)
 
-### 6.1 host repeatedly logs `host reset: 19`
+### 6.1 bleprph repeatedly logs `host reset: 19`
 
 `19 = BLE_HS_ETIMEOUT_HCI`: HCI commands go unanswered.  Check in
 order:
 
-1. **Is the net core firmware running?** After `bt init` prints
-   "network core released", a missing "endpoint bound" usually
-   means the net core did not come up or the vrings are dead
+1. **Is the net core firmware running?** After boot the console shows
+   `<I> bt_hci: network core released`; a missing
+   `<I> ipc: endpoint 'nrf_bt_hci' bound` usually means the net core
+   did not come up or the vrings are dead
 2. **Shared clocks (the most common cause)**: the nRF5340's LF/HF
    clock sources and the SPU security domains belong to the app core.
    The LFCLK source both cores request is the **LFXO** (`LFCLKSRC = 2`
