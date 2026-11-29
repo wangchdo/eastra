@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -141,6 +141,9 @@ static void bleprph_on_sync(void)
 static void bleprph_on_reset(int reason)
 {
 	printk("[bt] host reset: %d\n", reason);
+	/* Nothing survives a host reset: the controller has dropped
+	 * the advertising the callback below may still remember. */
+	bt_advertising = false;
 }
 
 /* ---- shell ----------------------------------------------------------- */
@@ -196,17 +199,29 @@ static void bt_cmd(struct eas_shell_cmd *cmd, uint32_t argc, char *argv[])
 		}
 	}
 
+	/* ... and the controller answering for anything that goes through
+	 * HCI: ble_gap_adv_start()/stop() with no controller block the
+	 * shell thread for good (observed: "bt adv on" before the first
+	 * sync silenced the console).  The sync callback starts
+	 * advertising on its own, so there is nothing to force here. */
 	if (strcmp(argv[1], "adv") == 0 && argc >= 3) {
+		if (!ble_hs_synced()) {
+			printk("[bt] controller not synced yet\n");
+			return;
+		}
 		if (strcmp(argv[2], "on") == 0) {
 			if (!bt_advertising)
 				bleprph_advertise();
 			else
 				printk("[bt] already advertising\n");
 		} else if (strcmp(argv[2], "off") == 0) {
-			if (bt_advertising) {
-				ble_gap_adv_stop();
+			if (!bt_advertising) {
+				printk("[bt] not advertising\n");
+			} else if (ble_gap_adv_stop() == 0) {
 				bt_advertising = false;
 				printk("[bt] advertising stopped\n");
+			} else {
+				printk("[bt] adv stop failed\n");
 			}
 		} else {
 			printk("bt adv on|off\n");
