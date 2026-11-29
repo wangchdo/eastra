@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -211,7 +211,9 @@ int rpmsg_ept_open(struct rpmsg_ept *ept, struct rpmsg_link *link, const char *n
  * for the name-service handshake, then retries through short link
  * congestion.
  *
- * @return 0 on success, -ENOMEM when the link stays congested.
+ * @return 0 on success, -ENOTCONN when the peer has not bound the
+ * endpoint by then (nothing is queued), -ENOMEM when the link stays
+ * congested.
  */
 int rpmsg_ept_send(struct rpmsg_ept *ept, const void *buf, uint16_t len);
 

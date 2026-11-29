@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /*
@@ -438,6 +438,15 @@ int rpmsg_ept_send(struct rpmsg_ept *ept, const void *buf, uint16_t len)
 	 * moment rather than fail the first send attempt. */
 	for (uint32_t t = 0; t < RPMSG_BIND_TIMEOUT_MS && !ept->bound; t += 10u)
 		eas_thread_sleep(10);
+
+	/* Still unbound: the peer never answered its name-service
+	 * announcement.  Refuse rather than queue a frame to address 0
+	 * -- the peer has no endpoint there, nothing ever consumes such
+	 * a frame, and the descriptors pile up until the ring is full
+	 * and the bind acknowledgement itself can no longer be sent
+	 * (observed after a long run of HCI timeouts). */
+	if (!ept->bound)
+		return -ENOTCONN;
 
 	return tx_frame(l, ept->local_addr, ept->remote_addr, buf, len);
 }
