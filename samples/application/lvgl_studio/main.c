@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -27,6 +27,13 @@
  * playback, ADC polling).  The two sides meet only through small
  * volatile fields -- UI events set request flags, the worker
  * updates progress/level, and a 100 ms lv_timer paints them.
+ *
+ * Diagnostics: the sample has no shell command, so everything it
+ * reports -- display/touch/sensor bring-up, the discovered SNTP
+ * peer, clock syncs, weather fetches, recording/playback failures --
+ * is the system speaking on its own, and goes through the log
+ * subsystem as the 'studio' module (CONFIG_SAMPLE_LVGL_STUDIO_LOG_LEVEL;
+ * weather.c shares it through EAS_LOG_MODULE_DECLARE).
  */
 
 #include <errno.h>
@@ -49,9 +56,9 @@
 #include <eas/drivers/st480mc.h>
 #include <eas/heap.h>
 #include <eas/kernel.h>
+#include <eas/log.h>
 #include <eas/mm.h>
 #include <stdlib.h>
-#include <eas/sys/printk.h>
 #include <eas/thread.h>
 
 #include <generated/dt_devices.h>
@@ -67,6 +74,8 @@
 #include <eas/net/sntp.h>
 #include "weather.h"
 #include <eas/compiler.h>
+
+EAS_LOG_MODULE_DEFINE(studio, CONFIG_SAMPLE_LVGL_STUDIO_LOG_LEVEL);
 
 /* ---------------- palette ------------------------------------------ */
 
@@ -193,7 +202,7 @@ static void peer_set(uint32_t ip)
 	}
 	*p = '\0';
 	peer_found = true;
-	printk("studio: peer %s\n", peer_ip);
+	EAS_LOG_INF(studio, "peer %s", peer_ip);
 }
 
 /** One discovery attempt (the worker retries on its cadence):
@@ -215,7 +224,7 @@ static bool peer_discover(void)
 	if (net_if_default != NULL && net_if_default->ip_addr != 0) {
 		strcpy(peer_ip, CONFIG_SAMPLE_LVGL_STUDIO_SNTP_FALLBACK);
 		peer_found = true;
-		printk("studio: peer %s (static fallback)\n", peer_ip);
+		EAS_LOG_INF(studio, "peer %s (static fallback)", peer_ip);
 	}
 	return peer_found;
 }
@@ -296,13 +305,13 @@ static void do_record(void)
 	studio_audio_state = AUDIO_RECORDING;
 
 	if (audio_open(DT_SOUND, &rec_audio_params, AUDIO_DIR_CAPT) != 0) {
-		printk("studio: capture open failed\n");
+		EAS_LOG_ERR(studio, "capture open failed");
 		studio_audio_state = AUDIO_IDLE;
 		return;
 	}
 	if (audio_capture_start(DT_SOUND, rec_cap_bufs[0], rec_cap_bufs[1], BUF_FRAMES,
 				rec_drain) != 0) {
-		printk("studio: capture start failed\n");
+		EAS_LOG_ERR(studio, "capture start failed");
 		audio_close(DT_SOUND);
 		studio_audio_state = AUDIO_IDLE;
 		return;
@@ -319,7 +328,7 @@ static void do_record(void)
 	audio_close(DT_SOUND);
 	rec_level = 0;
 	studio_audio_state = AUDIO_IDLE;
-	printk("studio: recorded %u frames\n", rec_frames);
+	EAS_LOG_INF(studio, "recorded %u frames", (unsigned)rec_frames);
 }
 
 /** Worker context: play the recording back out of the speaker. */
@@ -332,7 +341,7 @@ static void do_play(void)
 	studio_audio_state = AUDIO_PLAYING;
 
 	if (audio_open(DT_SOUND, &rec_audio_params, AUDIO_DIR_PLAY) != 0) {
-		printk("studio: play open failed\n");
+		EAS_LOG_ERR(studio, "play open failed");
 		studio_audio_state = AUDIO_IDLE;
 		return;
 	}
@@ -341,7 +350,7 @@ static void do_play(void)
 
 	if (audio_play_start(DT_SOUND, dma_bufs[0], dma_bufs[1], BUF_FRAMES, rec_play_refill) !=
 	    0) {
-		printk("studio: play start failed\n");
+		EAS_LOG_ERR(studio, "play start failed");
 		audio_close(DT_SOUND);
 		studio_audio_state = AUDIO_IDLE;
 		return;
@@ -424,11 +433,11 @@ static void studio_worker(void *arg)
 	if (qma6100p_init(DT_I2C1) == 0)
 		qma_ok = true;
 	else
-		printk("studio: qma6100p not detected\n");
+		EAS_LOG_WRN(studio, "qma6100p not detected");
 	if (st480mc_init(DT_I2C1) == 0)
 		mag_ok = true;
 	else
-		printk("studio: st480mc not detected\n");
+		EAS_LOG_WRN(studio, "st480mc not detected");
 	dht11_init(DT_GPIOG, DHT11_DATA_PIN);
 
 	for (;;) {
@@ -478,7 +487,7 @@ static void studio_worker(void *arg)
 				studio_clock_set_from_epoch(utc + (unsigned int)tz * 3600u);
 				ntp_synced = true;
 				sync_period = 36000; /* 1 h at 100 ms steps */
-				printk("studio: clock synced via SNTP\n");
+				EAS_LOG_INF(studio, "clock synced via SNTP");
 				/* Network round-trips proven: pull the first
 				 * weather now instead of waiting out the
 				 * fixed 10 s timer. */
@@ -486,7 +495,7 @@ static void studio_worker(void *arg)
 					since_wx = wx_period;
 			} else {
 				sync_period = 300; /* retry in 30 s */
-				printk("studio: sntp query failed\n");
+				EAS_LOG_WRN(studio, "sntp query failed");
 				peer_found = false; /* re-latch on the next pass */
 			}
 		}
@@ -507,12 +516,12 @@ static void studio_worker(void *arg)
 			if (studio_weather_fetch(peer_ip)) {
 				wx_period = 9000; /* 15 min at 100 ms */
 				wx_fails = 0;
-				printk("studio: weather in %u ms\n",
-				       (unsigned)EAS_TICKS_TO_MS(eas_tick_get() - wx_t0));
+				EAS_LOG_INF(studio, "weather in %u ms",
+					    (unsigned)EAS_TICKS_TO_MS(eas_tick_get() - wx_t0));
 			} else {
 				studio_weather.fails++;
-				printk("studio: weather fetch failed after %u ms\n",
-				       (unsigned)EAS_TICKS_TO_MS(eas_tick_get() - wx_t0));
+				EAS_LOG_WRN(studio, "weather fetch failed after %u ms",
+					    (unsigned)EAS_TICKS_TO_MS(eas_tick_get() - wx_t0));
 				wx_period = ++wx_fails <= 3u ? 100u : 600u;
 				if (wx_fails > 3u) { /* peer moved? */
 					peer_found = false;
@@ -1205,7 +1214,7 @@ static void studio_timer_cb(lv_timer_t *t)
 static int studio_start(void)
 {
 	if (lvgl_port_running()) {
-		printk("studio: lvgl already running\n");
+		EAS_LOG_WRN(studio, "lvgl already running");
 		return -EALREADY;
 	}
 
@@ -1218,10 +1227,10 @@ static int studio_start(void)
 	gpio_set(BOARD_LED_GPIO_DEV, BOARD_LED_0_PIN, true);
 	gpio_set(BOARD_LED_GPIO_DEV, BOARD_LED_1_PIN, true);
 
-	printk("studio: init %s\n", DT_LCD->name);
+	EAS_LOG_INF(studio, "init %s", DT_LCD->name);
 
 	if (DT_LCD_INIT() != 0) {
-		printk("studio: display init failed\n");
+		EAS_LOG_ERR(studio, "display init failed");
 		return -ENODEV;
 	}
 
@@ -1229,7 +1238,7 @@ static int studio_start(void)
 
 #ifdef DT_TOUCH
 	if (DT_TOUCH_INIT() != 0)
-		printk("studio: touch init failed (display only)\n");
+		EAS_LOG_WRN(studio, "touch init failed (display only)");
 	else
 		touch = DT_TOUCH;
 #endif
@@ -1241,14 +1250,14 @@ static int studio_start(void)
 
 	if (eas_thread_create(&worker_thread, "studio", 35, worker_stack, sizeof(worker_stack),
 			      studio_worker, NULL) == NULL) {
-		printk("studio: worker thread failed\n");
+		EAS_LOG_ERR(studio, "worker thread failed");
 		return -ENOMEM;
 	}
 
 	int rc = lvgl_port_start(DT_LCD, touch, studio_ui);
 
 	if (rc != 0)
-		printk("studio: port start failed: %d\n", rc);
+		EAS_LOG_ERR(studio, "port start failed: %d", rc);
 	return rc;
 }
 

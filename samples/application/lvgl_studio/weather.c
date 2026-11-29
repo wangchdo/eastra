@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -17,10 +17,13 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <eas/log.h>
 #include <eas/net/http.h>
-#include <eas/sys/printk.h>
 
 #include "weather.h"
+
+/* main.c owns the sample's log module. */
+EAS_LOG_MODULE_DECLARE(studio);
 
 struct studio_weather studio_weather;
 
@@ -107,10 +110,12 @@ bool studio_weather_fetch(const char *peer_ip)
 	if (ok) {
 		studio_weather.valid = true;
 		studio_weather.fails = 0;
-		printk("studio: weather %d.%d°C code=%d hum=%d%% wind=%d.%d km/h\n",
-		       studio_weather.temp_c10 / 10, studio_weather.temp_c10 % 10,
-		       studio_weather.code, studio_weather.humidity, studio_weather.wind_k10 / 10,
-		       studio_weather.wind_k10 % 10);
+		/* The log formatter has no "%%" escape (it echoes the
+		 * percent sign twice): spell the unit out. */
+		EAS_LOG_INF(studio, "weather %d.%d°C code=%d hum=%d percent wind=%d.%d km/h",
+			    studio_weather.temp_c10 / 10, studio_weather.temp_c10 % 10,
+			    studio_weather.code, studio_weather.humidity,
+			    studio_weather.wind_k10 / 10, studio_weather.wind_k10 % 10);
 	}
 	return ok;
 }

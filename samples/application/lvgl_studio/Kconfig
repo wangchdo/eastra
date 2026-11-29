@@ -17,6 +17,19 @@ config SAMPLE_LVGL_STUDIO
 	  dashboard arc gauges read the board potentiometer (PA5)
 	  live, and the clock syncs to the lab Pi over SNTP.
 
+config SAMPLE_LVGL_STUDIO_LOG_LEVEL
+	int "LVGL studio log module maximum level"
+	range 0 4
+	default LOG_DEFAULT_LEVEL
+	depends on SAMPLE_LVGL_STUDIO && LOG
+	help
+	  Compile-time ceiling for the studio log module (0 off, 1 err,
+	  2 wrn, 3 inf, 4 dbg): everything the sample reports on its
+	  own -- display/touch/sensor bring-up, the discovered SNTP
+	  peer, clock syncs, weather fetches, recording and playback
+	  failures.  The sample has no shell command, so none of it is
+	  a command reply.
+
 config SAMPLE_LVGL_STUDIO_SNTP
 	bool "Sync the clock over SNTP"
 	depends on SAMPLE_LVGL_STUDIO && NET_SOCKET
