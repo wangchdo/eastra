@@ -22,9 +22,11 @@ Bluetooth development environment on the nRF5340DK:
 - The cores exchange HCI packets over the IPC peripheral
   (16-channel doorbells) + shared RAM (RPMsg static vrings)
 - eastra's board bring-up (`boards/nrf5340dk/system.c`) starts the
-  shared clocks (LFCLK on the 32 kHz crystal / 32 MHz crystal) and marks the net
-  core's bus access as Secure (SPU EXTDOMAIN) -- prerequisites for
-  the net core firmware to run at all.  Releasing the net core
+  shared clocks (LFCLK on the 32 kHz crystal / 32 MHz crystal, with
+  the load capacitors both crystals need -- the DK carries none on the
+  board) and marks the net core's bus access as Secure (SPU
+  EXTDOMAIN) -- prerequisites for the net core firmware to run at all
+  and for its radio to land on frequency (see 6.4).  Releasing the net core
   (`RESET.NET.FORCEOFF`) is done by the generic RPMsg subsystem
   (`subsys/ipc`) via `mailbox_release_peer()` when the link comes
   up, guaranteeing the net core starts with the shared memory
@@ -277,17 +279,41 @@ tick in seconds, the level and the module:
 [eastra] main_entry... (armv8-m)
 $ [0.003] <I> bt_hci: network core released
 [0.003] <I> bt: NimBLE host initialized
-[0.003] <I> bleprph: host started, waiting for controller sync...
-[0.021] <I> ipc: endpoint 'nrf_bt_hci' bound (addr 0x400)  <- RPMsg handshake done
-[0.031] <I> bleprph: synced, addr cb:8c:a3:27:d0:a6       <- controller sync
-[0.032] <I> bleprph: advertising as 'eastra'               <- advertising
-
-$ bt info
-[bt] initialized=1 synced=1 advertising=1 name='eastra'
+[0.003] <I> bleprph_svc: svc 0x1800 start_handle=1
+[0.004] <I> bleprph_svc: svc 6e400001-b5a3-f393-e0a9-e50e24dcca9e start_handle=6
+[0.004] <I> bleprph_svc: svc ea5a0001-b5a3-f393-e0a9-e50e24dcca9e start_handle=12
+[0.004] <I> bleprph: host started, waiting for controller sync...
+[0.047] <I> ipc: endpoint 'nrf_bt_hci' bound (addr 0x400)  <- RPMsg handshake done
+[0.312] <I> bleprph: synced, addr c4:df:06:07:0c:ee       <- controller sync
+[0.378] <I> bleprph: advertising as 'eastra'               <- advertising
 ```
+
+The three `bleprph_svc` lines are the GATT table the host built: GAP
+(0x1800), the Nordic UART Service and the eastra demo service (see
+5.3).  The address is random static and changes on every power-up, so
+look the device up by name.  The name travels in the scan response: a
+passive scanner sees only the address, an active one (every phone app,
+`ble-demo scan` on the Raspberry Pi) the name as well.
 
 `<W> bleprph: host reset: 19` repeating instead means the controller
 never answered (19 = `BLE_HS_ETIMEOUT_HCI`): see 6.1.
+
+A connection logs its whole life cycle as `bleprph` lines: `connect:
+<peer address> (addr type 1)`, `conn params: itvl=39 (48 ms)
+latency=0 timeout=42` (the result of the 30..50 ms the sample asks
+for; `conn params: central asks ...` is the central proposing its own
+values, which the sample accepts), `mtu: 247` (the negotiated ATT
+MTU), one `bleprph_svc: subscribe handle=10 notify=1 indicate=0` per
+CCCD write, `bleprph_svc: indication on handle 22 acknowledged` when
+the client confirms an indication, and on release
+
+```
+[7739.707] <I> bleprph: disconnect: reason=531, restarting advertising
+[7739.773] <I> bleprph: advertising as 'eastra'
+```
+
+(531 = `BLE_HS_ERR_HL_BASE` + 0x13 remote user terminated: the peer
+closed the link.)
 
 Command overview:
 
@@ -295,21 +321,53 @@ Command overview:
 |---------|--------|
 | `bt init` | bring up host + release net core + establish the link (a no-op once the sample did it at boot) |
 | `bt adv on` / `bt adv off` | manual advertising control (refused until the controller is synced) |
-| `bt info` | show init/sync/adv state and the device name |
+| `bt info` | init/sync/adv state, the counters (NUS bytes/writes, demo value, heartbeats, indications, sink bytes) and, while connected, the handle, MTU and what the client subscribed to |
+| `bt nus <text>` | push one line through NUS TX (needs a client subscribed to TX) |
+| `bt demo get` / `bt demo set <0-1000>` / `bt demo indicate` | read or change the demo service's value (notified to subscribers) and send an indication |
+
+`bt info` on a connected board, with the client subscribed to NUS TX:
+
+```
+$ bt info
+[bt] initialized=1 synced=1 advertising=0 name='eastra'
+[bt] nus rx: 13 bytes in 1 writes; demo value=0 heartbeat=7739 indications=0 sink=0 bytes
+[bt] conn=0 mtu=247 subscriptions: nus_tx=1 value=0 heartbeat=0 indicate=0
+```
 
 What the stack does on its own -- controller sync, host resets,
-connect/disconnect, advertising (re)starts -- arrives from the host
-thread's callbacks and is logged as the `bleprph` module
-(`CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL`; `log level bleprph wrn` hides
+connect/disconnect, parameter updates, MTU, subscriptions -- arrives
+from the host thread's callbacks and is logged as the `bleprph`
+module (the service's own lines as `bleprph_svc`;
+`CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL`; `log level bleprph wrn` hides
 the informational lines).  The `bt` command's replies are plain
 printk and are never filtered.
 
 ### 5.3 Phone verification
 
 Install **nRF Connect for Mobile** (or LightBlue) -> scan -> find
-**`eastra`** -> connect (the console logs `<I> bleprph: connect:
-status=0`, then `disconnect: reason=..., restarting advertising`;
-advertising restarts automatically after disconnect).
+**`eastra`** -> connect.  The console logs `connect: ...` followed by
+the parameter and MTU lines, and on release `disconnect: reason=...,
+restarting advertising`; advertising restarts automatically after
+disconnect.  The GATT table the phone lists:
+
+| Service | Characteristic | What it does |
+|---------|----------------|--------------|
+| Generic Access (0x1800) | Device Name, Appearance | standard |
+| Nordic UART Service (6E400001-...) | NUS RX (6E400002, write) | everything written here comes back out of NUS TX |
+| | NUS TX (6E400003, notify) | the echo; subscribe first, then write "abc" to RX and "abc" arrives on TX |
+| eastra demo service (EA5A0001-...) | EA5A0002, read | a string |
+| | EA5A0003, read/write/notify | a uint32 in 0..1000; write 2000 and the write fails with application error 0x80 |
+| | EA5A0004, notify | a counter, one notification per second while subscribed |
+| | EA5A0005, indicate | an indication every tenth heartbeat; the phone has to acknowledge it (it does by itself) |
+| | EA5A0006, write without response | a byte sink; reading it fails with Read Not Permitted |
+
+The same table, with the handles, comes out of the Raspberry Pi
+side with `ble-demo gatt eastra -v` (pi4-bringup lab11).
+
+From the board's side, `bt nus hello` shows up as a TX notification
+on the phone, `bt demo set 42` as a value notification, `bt demo
+indicate` as an indication followed by `bleprph_svc: indication on
+handle 22 acknowledged`.
 
 > The current configuration has no pairing/encryption (NimBLE SM
 > needs mbedTLS, not vendored in this tree): advertising,
@@ -367,6 +425,7 @@ order:
 | Neither serial port outputs | JLink sessions suppress the CDC ports; exit JLink first, then re-open the port (and retrigger output) |
 | Console dead after a power cycle: no banner, no `$ ` even for `help` (J-Link `halt` shows PC in `wait_reg_set` <- `clocks_shared_init`) | the LFXO never started: XL1/XL2 unrouted (see 6.1.2), so `EVENTS_LFCLKSTARTED` never came and the old unbounded wait parked the boot in front of the console. `lfxo_init()` routes the pins and the wait is bounded (~2 s), so the console comes up even with a dead crystal |
 | J-Link connect prints `Device will be unsecured now` (InitTarget ~17 s) and afterwards **both cores' flash are blank** | the APPROTECT **soft branch** (CTRL-AP) re-arms on every hard reset (POR, RESET pin, and a FORCEOFF hold of the net core); the firmware must load it from UICR (`approtect_soft_load()` in `boards/nrf5340dk/system.c`, what Nordic's MDK SystemInit does). Without it a debugger attaching finds a locked port and "recovers" it with an erase-all -- and that erase-all, triggered from **either** core's CTRL-AP, wipes **both** cores. Not related to any NCS image. The **net core's** branch is opened only once its Zephyr image has booted: **never attach J-Link to `NRF5340_XXAA_NET` while the net core is force-off (right after power-up before `bt init` released it, or after any `FORCEOFF=1` write) -- observed twice on 2026-11-29, each time costing both images.** Diagnose the net core through the `build-hciipc-dbg` console (VCOM1) instead |
+| Phone sees `eastra` only when lying on the board, every other scanner (PC adapter, Raspberry Pi 4) sees nothing while the console prints `advertising as 'eastra'` | the radio is off frequency: the 32 MHz crystal runs with its load capacitors off (see 6.4) |
 | Console silent after a power cycle | most often the serial monitor still holding the stale handle from before the USB re-enumeration -- close and re-open the port; check with J-Link (safe now: `halt` + `regs`, PC in `wait_reg_set` means the LFCLK wait) before assuming firmware |
 
 ### 6.3 Dual-core memory contract (firmware on both sides must agree)
@@ -378,9 +437,51 @@ order:
 | vring layout | `status(4) \| RX bufs \| TX bufs \| vq[0]@tx_addr \| vq[1]@rx_addr` | both cores compute the same layout independently; note **vq[0] binds tx_addr, vq[1] binds rx_addr** (Zephyr `ipc_static_vrings.vq_setup`) |
 | IPC channels | app->net kick = ch0; net->app kick = ch1 | from the DT mbox-names |
 
+### 6.4 Advertisements nobody receives: the HFXO load capacitors
+
+**Symptom**: the console shows the normal bring-up up to
+`advertising as 'eastra'`, `bt info` says `advertising=1`, nRF
+Connect on a phone lying on the board finds and even connects to the
+device -- but a PC Bluetooth adapter or a Raspberry Pi 4 half a metre
+away scans and never sees the address (two independent scanners
+agreeing on "nothing" rules out the scanners).  The HCI side is
+healthy; it is the carrier that is out of channel.
+
+**Cause**: `OSCILLATORS.XOSC32MCAPS` (secure-only, `0x500045C4`)
+holds the 32 MHz crystal's internal load capacitance, ENABLE bit 8.
+Its reset value is 0 -- capacitors off, i.e. "external capacitors
+fitted" -- and the DK fits none.  The bring-up in
+`clocks_shared_init()` selects the crystal as HFCLK/HFCLK192M source
+and starts it without touching the register, so the crystal runs
+pulled high by the stray capacitance alone, far outside the ±150 kHz
+a BLE receiver tolerates.  The SoftDevice Controller's radio is
+driven from that crystal (HFCLK192M), so the whole of its output is
+off frequency; only a strong, tolerant receiver at close range still
+demodulates it.  Nothing else in the image writes the register: the
+network core cannot (secure), and the stock NCS app core does it in
+its own `soc/nordic/nrf53/soc.c`, which eastra does not run.
+
+**Check** (J-Link Commander, app core AP):
+
+```
+device nrf5340_xxaa_app
+connect
+mem32 0x500045C4 1
+```
+
+`00000000` is the fault; after the fix the low 5 bits hold
+CAPVALUE and bit 8 is set (`00000104` on the board tested).
+
+**Fix** (in the tree): `hfxo_caps_init()` in
+`boards/nrf5340dk/system.c` programs the register before
+`TASKS_HFCLKSTART`, with the CAPVALUE the nRF5340 PS derives from the
+FICR `XOSC32MTRIM` slope and offset for an 8 pF load -- the same
+arithmetic as Zephyr's `soc/nordic/nrf53/soc.c`.  Verified by
+writing the register at runtime over J-Link: the Raspberry Pi saw
+the advertisements within the same scan.
+
 ---
 
-## 7. Source index
 
 | File | Responsibility |
 |------|----------------|
@@ -389,7 +490,8 @@ order:
 | `subsys/bluetooth/nimble/npl/npl_os_eas.c` | NimBLE NPL -> eastra kernel adaptation (eventq / callout / semaphores / critical sections) |
 | `subsys/bluetooth/nimble/npl/include/syscfg/syscfg.h` | Kconfig -> `MYNEWT_VAL_*` bridge (`#include_next` over upstream defaults) |
 | `subsys/bluetooth/nimble/bt_eas.c` | lifecycle: `nimble_port_init/run` |
-| `boards/nrf5340dk/system.c` | shared clocks (LFXO on routed XL1/XL2 + 32M crystal) + SPU EXTDOMAIN (net core prerequisites) |
+| `boards/nrf5340dk/system.c` | shared clocks (LFXO on routed XL1/XL2 + 32M crystal with its load capacitors) + SPU EXTDOMAIN (net core prerequisites) |
+| `samples/application/bleprph/gatt_svc.c` | the sample's GATT server: Nordic UART Service (RX echo to TX) + eastra demo service (read / write / notify / indicate), per-connection subscriptions |
 | `drivers/mailbox/mailbox_nrf5340.c` | nRF5340 IPC doorbell driver (DT node `nordic,nrf-ipc`, implements the generic mailbox API) + `mailbox_release_peer()` releasing the net core |
 | `samples/application/bleprph/` | Bluetooth peripheral sample (`bt` shell command, auto-advertising) |
 | NCS: `zephyr/samples/bluetooth/hci_ipc` | the net core controller firmware |
