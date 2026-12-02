@@ -82,6 +82,39 @@
 #define NRF_OSCILLATORS_XOSC32KI_INTCAP      (NRF_OSCILLATORS_BASE + 0x6D0u)
 #define NRF_OSCILLATORS_XOSC32KI_INTCAP_C7PF 2u
 
+/* ---- HFXO: the 32 MHz crystal on P0.27/P0.28 ------------------------ */
+/** OSCILLATORS.XOSC32MCAPS (secure only): CAPVALUE in bits 4..0, ENABLE
+ *  bit 8.  0 -- the reset value -- means "external load capacitors"; the
+ *  DK carries none, so with it the crystal runs far enough off frequency
+ *  that only tolerant receivers (a phone held against the board) decode
+ *  the radio while e.g. a Raspberry Pi 4 sees nothing at all.  CAPVALUE
+ *  per the nRF5340 PS (same arithmetic as Zephyr's soc/nordic/nrf53/soc.c):
+ *      (((FICR.XOSC32MTRIM.SLOPE + 56) * (C_pF * 2 - 14))
+ *       + ((FICR.XOSC32MTRIM.OFFSET - 8) << 4) + 32) >> 6
+ *  with C_pF the crystal's load capacitance, 7.0..20.0 pF in 0.5 pF
+ *  steps (XOSC32M_CAP_X2 holds it doubled). */
+#define NRF_OSCILLATORS_XOSC32MCAPS        (NRF_OSCILLATORS_BASE + 0x5C4u)
+#define NRF_OSCILLATORS_XOSC32MCAPS_ENABLE (1u << 8)
+#define NRF_FICR_XOSC32MTRIM               (NRF_FICR_BASE + 0xC20u)
+#define XOSC32MTRIM_SLOPE_MASK             0x1Fu
+#define XOSC32MTRIM_OFFSET_POS             5
+#define XOSC32MTRIM_OFFSET_MASK            0x1Fu
+#define XOSC32M_CAP_X2                     16u /* 8 pF: the DK's crystal */
+
+static void hfxo_caps_init(void)
+{
+	uint32_t trim = sys_read32(NRF_FICR_XOSC32MTRIM);
+	uint32_t slope_field = trim & XOSC32MTRIM_SLOPE_MASK;
+	uint32_t offset = (trim >> XOSC32MTRIM_OFFSET_POS) & XOSC32MTRIM_OFFSET_MASK;
+	/* SLOPE is a 5-bit two's complement number: sign-extend it. */
+	int32_t slope = (int32_t)(slope_field ^ 0x10u) - 0x10;
+	uint32_t capvalue =
+		(((slope + 56) * (XOSC32M_CAP_X2 - 14)) + ((int32_t)(offset - 8) << 4) + 32) >> 6;
+
+	sys_write32(NRF_OSCILLATORS_XOSC32MCAPS,
+		    NRF_OSCILLATORS_XOSC32MCAPS_ENABLE | (capvalue & 0x1Fu));
+}
+
 /* ---- CTRL-AP: APPROTECT soft branch ------------------------- */
 
 /* UICR (0x00FF8000): APPROTECT @0x00, SECUREAPPROTECT @0x1C; both hold
@@ -213,6 +246,9 @@ static void clocks_shared_init(void)
 	/* HFCLK64M/128M source: the 32 MHz crystal.  HCLK stays
 	 * 128 MHz; only the reference moves off the internal
 	 * oscillator. */
+	/* The load capacitors must be set before the oscillator starts:
+	 * the radio's carrier accuracy depends on them. */
+	hfxo_caps_init();
 	sys_write32(NRF_CLOCK_HFCLK192MSRC, NRF_CLOCK_HFCLKSRC_XOSC32M);
 	sys_write32(NRF_CLOCK_HFCLKSRC, NRF_CLOCK_HFCLKSRC_XOSC32M);
 	sys_write32(NRF_CLOCK_TASKS_HFCLKSTART, 1);
