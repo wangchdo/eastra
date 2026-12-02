@@ -11,8 +11,10 @@
  * (eas/app.h) to bring up the NimBLE host at boot -- on controller
  * sync the device starts advertising as CONFIG_BT_DEVICE_NAME and
  * accepts a single connection, restarting advertising on
- * disconnect.  The 'bt' shell command stays available for manual
- * control:
+ * disconnect.  The name travels in the scan response, so an active
+ * scanner is needed to see it; on connect the device asks the
+ * central for a 30..50 ms connection interval.  The 'bt' shell
+ * command stays available for manual control:
  *
  *   bt init        bring up host + HCI link (once)
  *   bt adv on|off  start/stop connectable advertising
@@ -20,9 +22,10 @@
  *
  * The command's replies are printk (the user is waiting for them);
  * what the stack does on its own -- controller sync, host resets,
- * connect/disconnect, advertising restarts -- arrives from the host
- * thread's callbacks and goes through the log subsystem as the
- * 'bleprph' module (CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL).
+ * connect/disconnect, connection parameter updates, MTU exchange,
+ * advertising restarts -- arrives from the host thread's callbacks
+ * and goes through the log subsystem as the 'bleprph' module
+ * (CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL).
  *
  * See the Bluetooth subsystem Kconfig help for building/flashing
  * the network-core controller firmware.
@@ -59,20 +62,32 @@ static uint8_t bleprph_own_addr_type;
 static void bleprph_advertise(void)
 {
 	struct ble_gap_adv_params params;
-	struct ble_hs_adv_fields fields;
+	struct ble_hs_adv_fields adv;
+	struct ble_hs_adv_fields rsp;
 	int rc;
 
-	memset(&fields, 0, sizeof(fields));
-	fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-	fields.tx_pwr_lvl_is_present = 1;
-	fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
-	fields.name = (const uint8_t *)ble_svc_gap_device_name();
-	fields.name_len = strlen((const char *)fields.name);
-	fields.name_is_complete = 1;
+	/* The advertising PDU carries flags and Tx power; the name lives
+	 * in the scan response, so only an active scanner (one that
+	 * answers with SCAN_REQ) gets to see it. */
+	memset(&adv, 0, sizeof(adv));
+	adv.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+	adv.tx_pwr_lvl_is_present = 1;
+	adv.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
 
-	rc = ble_gap_adv_set_fields(&fields);
+	rc = ble_gap_adv_set_fields(&adv);
 	if (rc != 0) {
 		EAS_LOG_ERR(bleprph, "adv fields failed: %d", rc);
+		return;
+	}
+
+	memset(&rsp, 0, sizeof(rsp));
+	rsp.name = (const uint8_t *)ble_svc_gap_device_name();
+	rsp.name_len = strlen((const char *)rsp.name);
+	rsp.name_is_complete = 1;
+
+	rc = ble_gap_adv_rsp_set_fields(&rsp);
+	if (rc != 0) {
+		EAS_LOG_ERR(bleprph, "scan response fields failed: %d", rc);
 		return;
 	}
 
@@ -95,14 +110,53 @@ static void bleprph_advertise(void)
 	}
 }
 
+/* A peripheral may ask the central for other connection parameters; the
+ * central decides, and BLE_GAP_EVENT_CONN_UPDATE reports the outcome. */
+static void bleprph_request_conn_params(uint16_t conn_handle)
+{
+	struct ble_gap_upd_params params;
+	int rc;
+
+	memset(&params, 0, sizeof(params));
+	params.itvl_min = 24; /* 30 ms (units of 1.25 ms) */
+	params.itvl_max = 40; /* 50 ms */
+	params.latency = 0;
+	params.supervision_timeout = 600; /* 6 s */
+
+	rc = ble_gap_update_params(conn_handle, &params);
+	if (rc != 0)
+		EAS_LOG_WRN(bleprph, "conn params request failed: %d", rc);
+}
+
+static void bleprph_on_connect(int status, uint16_t conn_handle)
+{
+	struct ble_gap_conn_desc desc;
+
+	bt_advertising = false;
+	if (status != 0) {
+		EAS_LOG_ERR(bleprph, "connect failed: %d", status);
+		bleprph_advertise();
+		return;
+	}
+
+	if (ble_gap_conn_find(conn_handle, &desc) == 0) {
+		EAS_LOG_INF(bleprph, "connect: %02x:%02x:%02x:%02x:%02x:%02x (addr type %d)",
+			    desc.peer_id_addr.val[5], desc.peer_id_addr.val[4],
+			    desc.peer_id_addr.val[3], desc.peer_id_addr.val[2],
+			    desc.peer_id_addr.val[1], desc.peer_id_addr.val[0],
+			    desc.peer_id_addr.type);
+	}
+
+	bleprph_request_conn_params(conn_handle);
+}
+
 static int bleprph_gap_event(struct ble_gap_event *event, void *arg)
 {
 	(void)arg;
 
 	switch (event->type) {
 		case BLE_GAP_EVENT_CONNECT:
-			EAS_LOG_INF(bleprph, "connect: status=%d", event->connect.status);
-			bt_advertising = false;
+			bleprph_on_connect(event->connect.status, event->connect.conn_handle);
 			return 0;
 
 		case BLE_GAP_EVENT_DISCONNECT:
@@ -113,6 +167,37 @@ static int bleprph_gap_event(struct ble_gap_event *event, void *arg)
 
 		case BLE_GAP_EVENT_ADV_COMPLETE:
 			bleprph_advertise();
+			return 0;
+
+		case BLE_GAP_EVENT_CONN_UPDATE_REQ:
+			/* The central wants other parameters; a peripheral can only
+			 * accept or refuse.  Accept. */
+			EAS_LOG_INF(bleprph, "conn params: central asks itvl %u..%u",
+				    event->conn_update_req.peer_params->itvl_min,
+				    event->conn_update_req.peer_params->itvl_max);
+			*event->conn_update_req.self_params = *event->conn_update_req.peer_params;
+			return 0;
+
+		case BLE_GAP_EVENT_CONN_UPDATE:
+			if (event->conn_update.status == 0) {
+				struct ble_gap_conn_desc desc;
+
+				if (ble_gap_conn_find(event->conn_update.conn_handle, &desc) == 0)
+					EAS_LOG_INF(bleprph,
+						    "conn params: itvl=%u (%u ms) latency=%u "
+						    "timeout=%u",
+						    desc.conn_itvl, desc.conn_itvl * 5 / 4,
+						    desc.conn_latency, desc.supervision_timeout);
+			} else {
+				EAS_LOG_WRN(bleprph, "conn params update failed: %d",
+					    event->conn_update.status);
+			}
+			return 0;
+
+		case BLE_GAP_EVENT_MTU:
+			/* One ATT MTU exchange per connection, started by whoever
+			 * needs the bigger MTU -- here usually the central. */
+			EAS_LOG_INF(bleprph, "mtu: %u", event->mtu.value);
 			return 0;
 
 		default:
