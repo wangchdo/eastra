@@ -27,4 +27,40 @@ config SAMPLE_BT_BLEPRPH_LOG_LEVEL
 	  sync, host resets, connect/disconnect, advertising (re)starts.
 	  The 'bt' command's replies are printk and are not affected.
 
+config SAMPLE_BT_BLEPRPH_HB_PERIOD_MS
+	int "Heartbeat notification period (ms)"
+	default 1000
+	range 100 60000
+	depends on SAMPLE_BT_BLEPRPH
+	help
+	  Every period the heartbeat characteristic's counter is bumped and
+	  notified to subscribed clients, and every N-th beat an indication
+	  goes out (see SAMPLE_BT_BLEPRPH_IND_EVERY).
+
+config SAMPLE_BT_BLEPRPH_IND_EVERY
+	int "Send an indication every N heartbeats"
+	default 10
+	range 1 1000
+	depends on SAMPLE_BT_BLEPRPH
+	help
+	  An indication needs an acknowledgement from the client, unlike a
+	  notification; one is sent every N heartbeat beats to clients that
+	  subscribed to the indicate characteristic.
+
+config SAMPLE_BT_BLEPRPH_HB_PRIORITY
+	int "Heartbeat thread priority"
+	default BT_HOST_PRIORITY
+	depends on SAMPLE_BT_BLEPRPH
+	help
+	  The thread that paces the heartbeat notifications; it calls into the
+	  host, so keep it at or below the host thread's priority.
+
+config SAMPLE_BT_BLEPRPH_HB_STACK_SIZE
+	int "Heartbeat thread stack size (bytes)"
+	default 2048
+	depends on SAMPLE_BT_BLEPRPH
+	help
+	  Covers the thread's own frame plus the notify/indicate calls into
+	  the host (an mbuf is built per notification).
+
 endmenu

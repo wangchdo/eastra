@@ -26,6 +26,7 @@ endif()
 eas_library(eas_sample_bt_bleprph
     SOURCES
         bleprph.c
+        gatt_svc.c
     CONFIG SAMPLE_BT_BLEPRPH
     DEPENDS eas_bluetooth
     WHOLE_ARCHIVE

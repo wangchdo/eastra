@@ -5,27 +5,31 @@
 
 /**
  * @file
- * @brief BLE peripheral application sample (NimBLE host, network-core controller)
+ * @brief BLE peripheral demo sample (NimBLE host, network-core controller)
  *
  * An application sample: overrides the board's weak main()
  * (eas/app.h) to bring up the NimBLE host at boot -- on controller
  * sync the device starts advertising as CONFIG_BT_DEVICE_NAME and
  * accepts a single connection, restarting advertising on
- * disconnect.  The name travels in the scan response, so an active
- * scanner is needed to see it; on connect the device asks the
- * central for a 30..50 ms connection interval.  The 'bt' shell
+ * disconnect.  Besides the GAP service it hosts two services of its
+ * own (gatt_svc.c): the Nordic UART Service, which echoes what the
+ * client writes to RX back out of TX, and an "eastra demo" service
+ * exercising the other GATT operations -- read, write with and
+ * without a response, notification, indication.  On connect the
+ * device asks the central for a 30..50 ms connection interval, and
+ * the life cycle -- connect, parameter update, MTU exchange,
+ * subscriptions, acknowledgements -- is logged as the 'bleprph'
+ * module (CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL).  The 'bt' shell
  * command stays available for manual control:
  *
  *   bt init        bring up host + HCI link (once)
  *   bt adv on|off  start/stop connectable advertising
- *   bt info        sync state and identity address
+ *   bt info        sync state, connection, subscriptions, counters
+ *   bt nus <text>  push a line to the client through NUS TX
+ *   bt demo get | set <0-1000> | indicate
+ *                  drive the demo service from the peripheral side
  *
- * The command's replies are printk (the user is waiting for them);
- * what the stack does on its own -- controller sync, host resets,
- * connect/disconnect, connection parameter updates, MTU exchange,
- * advertising restarts -- arrives from the host thread's callbacks
- * and goes through the log subsystem as the 'bleprph' module
- * (CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL).
+ * The command's replies are printk (the user is waiting for them).
  *
  * See the Bluetooth subsystem Kconfig help for building/flashing
  * the network-core controller firmware.
@@ -33,6 +37,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <eas/app.h>
@@ -41,6 +46,7 @@
 #include <eas/log.h>
 #include <eas/shell.h>
 #include <eas/sys/printk.h>
+#include <eas/thread.h>
 
 #include <host/ble_gap.h>
 #include <host/ble_hs.h>
@@ -48,10 +54,15 @@
 #include <host/util/util.h>
 #include <services/gap/ble_svc_gap.h>
 
+#include "gatt_svc.h"
+
 EAS_LOG_REGISTER(bleprph, CONFIG_SAMPLE_BT_BLEPRPH_LOG_LEVEL);
 
 static bool bt_initialized;
 static bool bt_advertising;
+
+static struct eas_thread g_hb_thread;
+static char g_hb_stack[CONFIG_SAMPLE_BT_BLEPRPH_HB_STACK_SIZE];
 
 /* ---- advertising ---------------------------------------------------- */
 
@@ -66,9 +77,9 @@ static void bleprph_advertise(void)
 	struct ble_hs_adv_fields rsp;
 	int rc;
 
-	/* The advertising PDU carries flags and Tx power; the name lives
-	 * in the scan response, so only an active scanner (one that
-	 * answers with SCAN_REQ) gets to see it. */
+	/* The advertising PDU carries flags and Tx power; the name and the
+	 * NUS UUID live in the scan response, so only an active scanner
+	 * (one that answers with SCAN_REQ) gets to see them. */
 	memset(&adv, 0, sizeof(adv));
 	adv.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
 	adv.tx_pwr_lvl_is_present = 1;
@@ -84,6 +95,9 @@ static void bleprph_advertise(void)
 	rsp.name = (const uint8_t *)ble_svc_gap_device_name();
 	rsp.name_len = strlen((const char *)rsp.name);
 	rsp.name_is_complete = 1;
+	rsp.uuids128 = (ble_uuid128_t *)bleprph_gatt_nus_uuid();
+	rsp.num_uuids128 = 1;
+	rsp.uuids128_is_complete = 1;
 
 	rc = ble_gap_adv_rsp_set_fields(&rsp);
 	if (rc != 0) {
@@ -109,6 +123,8 @@ static void bleprph_advertise(void)
 		EAS_LOG_ERR(bleprph, "adv start failed: %d", rc);
 	}
 }
+
+/* ---- connection ------------------------------------------------------ */
 
 /* A peripheral may ask the central for other connection parameters; the
  * central decides, and BLE_GAP_EVENT_CONN_UPDATE reports the outcome. */
@@ -147,6 +163,7 @@ static void bleprph_on_connect(int status, uint16_t conn_handle)
 			    desc.peer_id_addr.type);
 	}
 
+	bleprph_gatt_on_connect(conn_handle);
 	bleprph_request_conn_params(conn_handle);
 }
 
@@ -162,6 +179,7 @@ static int bleprph_gap_event(struct ble_gap_event *event, void *arg)
 		case BLE_GAP_EVENT_DISCONNECT:
 			EAS_LOG_INF(bleprph, "disconnect: reason=%d, restarting advertising",
 				    event->disconnect.reason);
+			bleprph_gatt_on_disconnect(event->disconnect.conn.conn_handle);
 			bleprph_advertise();
 			return 0;
 
@@ -198,6 +216,14 @@ static int bleprph_gap_event(struct ble_gap_event *event, void *arg)
 			/* One ATT MTU exchange per connection, started by whoever
 			 * needs the bigger MTU -- here usually the central. */
 			EAS_LOG_INF(bleprph, "mtu: %u", event->mtu.value);
+			return 0;
+
+		case BLE_GAP_EVENT_SUBSCRIBE:
+			bleprph_gatt_on_subscribe(event);
+			return 0;
+
+		case BLE_GAP_EVENT_NOTIFY_TX:
+			bleprph_gatt_on_notify_tx(event);
 			return 0;
 
 		default:
@@ -240,7 +266,21 @@ static void bleprph_on_reset(int reason)
 	bt_advertising = false;
 }
 
-/* ---- shell ----------------------------------------------------------- */
+/* ---- heartbeat ------------------------------------------------------- */
+
+/* Periodic server-side activity: the heartbeat notification and, every
+ * SAMPLE_BT_BLEPRPH_IND_EVERY beats, an indication. */
+static void bleprph_hb_entry(void *arg)
+{
+	(void)arg;
+
+	for (;;) {
+		eas_thread_sleep(CONFIG_SAMPLE_BT_BLEPRPH_HB_PERIOD_MS);
+		bleprph_demo_heartbeat();
+	}
+}
+
+/* ---- init ------------------------------------------------------------ */
 
 static int bleprph_start(void)
 {
@@ -252,8 +292,16 @@ static int bleprph_start(void)
 
 	if (eas_bt_init() != 0)
 		return -1;
+	/* Services must be registered between nimble_port_init() and the
+	 * host thread starting (the host builds its attribute table from
+	 * them when it comes up). */
 	ble_svc_gap_init();
+	if (bleprph_gatt_init() != 0)
+		return -1;
 	if (eas_bt_run() != 0)
+		return -1;
+	if (eas_thread_create(&g_hb_thread, "bleprph_hb", CONFIG_SAMPLE_BT_BLEPRPH_HB_PRIORITY,
+			      g_hb_stack, sizeof(g_hb_stack), bleprph_hb_entry, NULL) == NULL)
 		return -1;
 
 	bt_initialized = true;
@@ -270,12 +318,117 @@ int main(void)
 	return bleprph_start();
 }
 
+/* ---- shell ----------------------------------------------------------- */
+
+#define BT_USAGE                                                                          \
+	"bt init | adv on|off | info | nus <text> | demo get | demo set <0-1000> | demo " \
+	"indicate\n"
+
+static void bt_print_info(void)
+{
+	const struct bleprph_gatt_stats *s = bleprph_gatt_stats();
+	const struct bleprph_gatt_peer *p = bleprph_gatt_peer();
+	uint16_t conn = bleprph_gatt_conn_handle();
+
+	printk("[bt] initialized=%d synced=%d advertising=%d name='%s'\n", bt_initialized,
+	       ble_hs_synced(), bt_advertising, ble_svc_gap_device_name());
+	printk("[bt] nus rx: %u bytes in %u writes; demo value=%u heartbeat=%u indications=%u "
+	       "sink=%lu bytes\n",
+	       (unsigned long)s->nus_rx_bytes, (unsigned long)s->nus_rx_writes,
+	       (unsigned long)s->value, (unsigned long)s->heartbeat, (unsigned long)s->indications,
+	       (unsigned long)s->sink_bytes);
+	if (conn == BLE_HS_CONN_HANDLE_NONE) {
+		printk("[bt] not connected\n");
+		return;
+	}
+	printk("[bt] conn=%u mtu=%u subscriptions: nus_tx=%d value=%d heartbeat=%d indicate=%d\n",
+	       conn, ble_att_mtu(conn), p->nus_tx_notify, p->value_notify, p->heartbeat_notify,
+	       p->indicate_indicate);
+}
+
+/* 'bt nus word ...' -> one NUS TX notification of the words joined by
+ * spaces, newline-terminated. */
+static void bt_cmd_nus(uint32_t argc, char *argv[])
+{
+	char line[NUS_TX_MAX - 1];
+	uint32_t i;
+	size_t len = 0;
+	int rc;
+
+	if (argc < 3) {
+		printk("bt nus <text>\n");
+		return;
+	}
+	if (!bleprph_gatt_connected()) {
+		printk("[bt] not connected\n");
+		return;
+	}
+	if (!bleprph_gatt_peer()->nus_tx_notify) {
+		printk("[bt] client has not subscribed to NUS TX\n");
+		return;
+	}
+	for (i = 2; i < argc; i++) {
+		size_t word = strlen(argv[i]);
+		size_t room = sizeof(line) - 2 - len; /* keep space for '\n' */
+
+		if (word > room)
+			word = room;
+		if (i > 2 && word > 0)
+			line[len++] = ' ';
+		memcpy(line + len, argv[i], word);
+		len += word;
+	}
+	line[len++] = '\n';
+
+	rc = bleprph_nus_send(line, len);
+	if (rc != 0)
+		printk("[bt] nus send failed: %d\n", rc);
+	else
+		printk("[bt] nus sent %u bytes\n", (unsigned)len);
+}
+
+static void bt_cmd_demo(uint32_t argc, char *argv[])
+{
+	const struct bleprph_gatt_stats *s = bleprph_gatt_stats();
+	unsigned long value;
+	int rc;
+
+	if (argc < 3) {
+		printk("bt demo get | set <0-%d> | indicate\n", BLEPRPH_VALUE_MAX);
+		return;
+	}
+
+	if (strcmp(argv[2], "get") == 0) {
+		printk("[bt] demo value=%lu\n", (unsigned long)s->value);
+	} else if (strcmp(argv[2], "set") == 0 && argc >= 4) {
+		value = strtoul(argv[3], NULL, 0);
+		if (value > BLEPRPH_VALUE_MAX) {
+			printk("[bt] value must be 0..%d\n", BLEPRPH_VALUE_MAX);
+			return;
+		}
+		rc = bleprph_demo_set(value);
+		printk("[bt] demo value=%lu, notify %s\n", (unsigned long)s->value,
+		       rc == 0 ? "sent" : "not sent");
+	} else if (strcmp(argv[2], "indicate") == 0) {
+		rc = bleprph_demo_indicate();
+		if (rc != 0)
+			printk("[bt] indicate failed: %d (client subscribed to indications?)\n",
+			       rc);
+		else
+			printk("[bt] indication %u sent, waiting for the client's "
+			       "acknowledgement\n",
+			       (unsigned long)s->indications);
+	} else {
+		printk("bt demo get | set <0-%d> | indicate\n", BLEPRPH_VALUE_MAX);
+	}
+}
+
 static void bt_cmd(struct eas_shell_cmd *cmd, uint32_t argc, char *argv[])
 {
 	(void)cmd;
 
 	if (argc < 2) {
-		printk("bt init | adv on|off | info\n");
+		printk(BT_USAGE);
 		return;
 	}
 
@@ -321,11 +474,14 @@ static void bt_cmd(struct eas_shell_cmd *cmd, uint32_t argc, char *argv[])
 			printk("bt adv on|off\n");
 		}
 	} else if (strcmp(argv[1], "info") == 0) {
-		printk("[bt] initialized=%d synced=%d advertising=%d name='%s'\n", bt_initialized,
-		       ble_hs_synced(), bt_advertising, ble_svc_gap_device_name());
+		bt_print_info();
+	} else if (strcmp(argv[1], "nus") == 0) {
+		bt_cmd_nus(argc, argv);
+	} else if (strcmp(argv[1], "demo") == 0) {
+		bt_cmd_demo(argc, argv);
 	} else {
-		printk("bt init | adv on|off | info\n");
+		printk(BT_USAGE);
 	}
 }
 
-EAS_SHELL_CMD_ADD(bt, bt_cmd, "bt init | adv on|off | info: BLE peripheral demo");
+EAS_SHELL_CMD_ADD(bt, bt_cmd, BT_USAGE);
