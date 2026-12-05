@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -41,6 +41,18 @@
 void gic_init(void);
 void gic_irq_enable(unsigned int id);
 void gic_irq_disable(unsigned int id);
+
+/**
+ * @brief Print what the GIC says about itself, for the log.
+ *
+ * One line: the number of interrupts the distributor reports and the
+ * timer PPI's priority as read back.  For bring-up on a board
+ * without a debugger -- gic_init() runs before the console exists,
+ * so a board hook calls this once its console is up.  Whether the
+ * timer interrupt is delivered at all is something only the running
+ * tick proves.
+ */
+void gic_report(void);
 
 /**
  * @brief Program a line's priority.

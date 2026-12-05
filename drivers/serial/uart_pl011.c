@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -59,6 +59,10 @@
 #define MIS_RX (1u << 4)
 #define MIS_RT (1u << 6)
 
+/* RX FIFO depth of the PL011 with FIFOs enabled (and then some, in
+ * case a previous owner left the line flowing). */
+#define PL011_RX_FLUSH_MAX 32u
+
 /* ---------------- accessors --------------------------------------- */
 
 static inline const struct uart_pl011_config *cfg_of(const struct device *dev)
@@ -88,22 +92,32 @@ static void uart_pl011_irq_entry(int irq, void *arg);
 int uart_pl011_device_init(struct device *dev)
 {
 	const struct uart_pl011_config *cfg = cfg_of(dev);
-	uint32_t divisor;
+	uint64_t divisor;
 
 	if (dev == NULL || cfg == NULL || cfg->base == 0 || cfg->clk_hz == 0 || cfg->baudrate == 0)
 		return -1;
 
-	/* Divisor = clk / (16 * baud); rounded. */
-	divisor = (cfg->clk_hz + (8u * cfg->baudrate)) / (16u * cfg->baudrate);
-	if (divisor == 0)
-		divisor = 1;
+	/* Baud divisor = clk / (16 * baud), as the PL011 wants it: a
+	 * 6-bit fractional fixed-point value whose integer part goes to
+	 * IBRD and whose fraction (in 1/64) goes to FBRD, rounded to
+	 * nearest.  48 MHz / 115200 is 26 + 3/64, for example.
+	 *
+	 * QEMU's PL011 model ignores the baud rate entirely, so this
+	 * arithmetic is only ever checked on real silicon -- where it
+	 * is the difference between text and line noise. */
+	divisor =
+		((uint64_t)cfg->clk_hz * 64u + (16u * cfg->baudrate) / 2u) / (16u * cfg->baudrate);
+	if (divisor < 64u)
+		divisor = 64u; /* IBRD must stay >= 1 */
 
 	/* Disable while programming. */
 	wr(dev, REG_CR, 0);
 
-	/* Program baud rate divisor (IBRD = integer, FBRD = fractional). */
-	wr(dev, REG_IBRD, divisor >> 6);
-	wr(dev, REG_FBRD, divisor & 0x3Fu);
+	/* Program baud rate divisor (IBRD = integer, FBRD = fractional);
+	 * LCR_H afterwards, as the PL011 latches the divisors on a
+	 * LCR_H write. */
+	wr(dev, REG_IBRD, (uint32_t)(divisor >> 6));
+	wr(dev, REG_FBRD, (uint32_t)divisor & 0x3Fu);
 
 	/* 8N1, enable FIFOs. */
 	wr(dev, REG_LCR_H, LCR_H_FEN | LCR_H_8BITS);
@@ -116,6 +130,15 @@ int uart_pl011_device_init(struct device *dev)
 
 	/* Enable the UART, TX and RX. */
 	wr(dev, REG_CR, CR_UARTEN | CR_TXE | CR_RXE);
+
+	/* Drop whatever a previous owner of the UART (a boot firmware
+	 * using it as its console) left in the RX FIFO, so it does not
+	 * surface as phantom keystrokes, and retire the interrupt that
+	 * raised.  Bounded: a line that keeps receiving cannot hold the
+	 * boot here. */
+	for (uint32_t n = 0; n < PL011_RX_FLUSH_MAX && !(rd(dev, REG_FR) & FR_RXFE); n++)
+		(void)rd(dev, REG_DR);
+	wr(dev, REG_ICR, 0x7FF);
 
 	dev->state = EAS_DEVICE_STATE_READY;
 

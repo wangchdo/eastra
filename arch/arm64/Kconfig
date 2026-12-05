@@ -18,4 +18,17 @@ config ARCH_ARM64_MARCH
 	  FP/SIMD (-mgeneral-regs-only in the toolchain file), so no FPU
 	  state save/restore is needed.
 
+config ARM64_TIMER_VIRT
+	bool "Use the virtual timer (CNTV) as the tick source"
+	help
+	  The generic timer offers an EL1 kernel two timers: the
+	  non-secure physical one (CNTP*, GIC PPI id 30, the default)
+	  and the virtual one (CNTV*, id 27).  Both count alike -- the
+	  boot code holds CNTVOFF_EL2 at 0 -- and differ only in which
+	  line a firmware delivers to a non-secure kernel.  Enable this
+	  where only the virtual timer's line is known to arrive: on the
+	  BCM2711 (Raspberry Pi 4B), where mainline Linux at EL1
+	  without KVM ticks on exactly this timer.
+
+
 source "arch/arm64/Kconfig.gic"

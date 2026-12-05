@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -131,9 +131,10 @@ void arm64_trap_handler(unsigned long *frame)
 		return;
 	}
 
-	puts_console("unknown trap \n");
-	while (1) {
-	}
+	puts_console("unknown trap: ");
+	print_hex(esr);
+	putc_console('\n');
+	print_fault_and_park(frame, ec);
 }
 
 void arm64_irq_handler(unsigned long *frame)

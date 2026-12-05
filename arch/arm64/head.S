@@ -7,15 +7,26 @@
  * @brief ARM64 boot entry
  *
  * _start is entered at the board's load address (linked first via the
- * .text.boot section).  QEMU virt starts CPU0 at the highest
- * implemented exception level: EL2 when the machine has
- * virtualization=on, EL1 otherwise (the board's default QEMU command
- * line).  Secondary cores are parked.  When booted at EL2 the boot
- * drops to EL1 (SPSel = 1, DAIF masked, EL1 physical timer/counter
- * access enabled) before continuing; at EL1 it points VBAR_EL1 at the
- * exception vector table (vector.S), clears BSS, then calls the
- * kernel boot entry eas_boot() (kernel/init.c), which sequences board
- * bring-up and kernel initialization.
+ * .text.boot section).  Two entry paths exist:
+ *
+ *   - QEMU (direct kernel boot): CPU0 starts at the highest
+ *     implemented exception level -- EL2 when the machine has
+ *     virtualization=on, EL1 otherwise (the boards' default QEMU
+ *     command lines).
+ *   - Real firmware: the Raspberry Pi 4B VideoCore loader runs its
+ *     own stub, which drops from EL3 and enters kernel8.img at EL2
+ *     (non-secure, MMU off, caches off, x0 = DTB address -- unused
+ *     here).  The stub is benign, but the drop below does not rely
+ *     on that: it clears the EL2 trap and interrupt-routing bits
+ *     itself.
+ *
+ * In both cases secondary cores are parked.  When booted at EL3 or
+ * EL2 the boot steps down to EL1 (SPSel = 1, DAIF masked, EL1
+ * timer/counter access enabled, MMU and data cache off) before
+ * continuing; at EL1 it points VBAR_EL1 at the exception
+ * vector table (vector.S), clears BSS, then calls the kernel boot
+ * entry eas_boot() (kernel/init.c), which sequences board bring-up
+ * and kernel initialization.
  *
  * The register save/restore, class handlers and the context-switch
  * exit live in vector.S.
@@ -63,6 +74,19 @@ _start:
 	b drop_to_el1
 
 el1_init:
+	/* MMU and data cache off, whatever the boot loader left behind:
+	 * the port has no page tables and drives peripherals with plain
+	 * loads and stores.  QEMU starts in this state and the Linux-style
+	 * boot protocol hands over in it; make it a fact rather than an
+	 * assumption.  The instruction cache is left as found -- with the
+	 * MMU off it is harmless, and toggling it would force an
+	 * invalidation here. */
+	mrs x0, sctlr_el1
+	bic x0, x0, #(1 << 0) /* M: MMU off */
+	bic x0, x0, #(1 << 2) /* C: data cache off */
+	msr sctlr_el1, x0
+	isb
+
 	/* EL1 entry: use SP_EL1, mask DAIF, install the vector. */
 	msr spsel, #1
 	msr daifset, #0xF
@@ -107,14 +131,17 @@ el1_init:
 	bl eas_boot
 
 park:
+	/* Nobody installs a vector table for a secondary core: mask
+	 * everything, so no interrupt can take it into the unknown. */
+	msr daifset, #0xF
 	wfi
 	b park
 	.size _start, .-_start
 
 /**
- * EL3 -> EL1 drop: give EL1 access to the physical counter/timer
- * (CNTP* registers, GIC PPI 30) via the EL2 control registers, then
- * eret directly to EL1 init.
+ * EL3 -> EL1 drop: give EL1 access to the generic counter and its
+ * two timers (CNTP*, CNTV*; GIC PPI ids 30 and 27) via the EL2
+ * control registers, then eret directly to EL1 init.
  */
 drop_to_el2:
 	/* SCR_EL3.RW=1 so lower ELs run AArch64; NS=1 for non-secure. */
@@ -131,19 +158,40 @@ drop_to_el2:
 	eret
 
 /**
- * EL2 -> EL1 drop: give EL1 access to the physical counter/timer
- * (CNTP* registers, GIC PPI 30) and eret into the EL1 init above with
- * SPSR = EL1h + DAIF masked.
+ * EL2 -> EL1 drop: give EL1 access to the generic counter and its
+ * two timers (CNTP*, CNTV*; GIC PPI ids 30 and 27), leave behind
+ * whatever the boot loader may have routed or trapped at EL2, and
+ * eret into the EL1 init above with SPSR = EL1h + DAIF masked.
+ *
+ * The EL2 registers are written whole, not read-modify-written.  On
+ * QEMU they hold the architectural reset, where every bit set below
+ * is already clear and only the enables matter.  A boot loader is
+ * different: a hypervisor-style entry (the Raspberry Pi VideoCore
+ * firmware enters the kernel at EL2) can leave IRQ/FIQ/SError
+ * routed to EL2, WFI/WFE trapped there, or EL1 timer accesses
+ * trapped -- and each makes the EL1 kernel silently lose its
+ * tick -- so nothing of the loader's survives.
  */
 drop_to_el1:
-	/* HCR_EL2.RW=1 so EL1 runs AArch64. */
-	mrs x0, hcr_el2
-	orr x0, x0, #(1 << 31)
+	/* HCR_EL2: RW = 1 so EL1 runs AArch64, and nothing else.  A
+	 * zero elsewhere means no virtualization, no EL2 trap and no
+	 * interrupt routed away from EL1 (IMO/FMO/AMO all 0). */
+	mov x0, #(1 << 31)
 	msr hcr_el2, x0
 	isb
-	mrs x0, cnthctl_el2
-	orr x0, x0, #0x3 /* EL1PCTEN | EL1PCEN */
+	/* CPTR_EL2: no trap on any EL1 coprocessor access -- the
+	 * FP/SIMD ones included; CPACR_EL1 (set in el1_init) is what
+	 * enables their use -- and none on trace accesses either. */
+	mov x0, #0x33ff
+	msr cptr_el2, x0
+	/* Virtual counter = physical counter. */
+	msr cntvoff_el2, xzr
+	/* CNTHCTL_EL2: EL1PCTEN | EL1PCEN -- EL1 may read the counter
+	 * and drive both timers -- and no other trap (the remaining
+	 * bits would trap EL1 accesses to the virtual timer/counter). */
+	mov x0, #0x3
 	msr cnthctl_el2, x0
+	isb
 	ldr x0, =el1_init
 	msr elr_el2, x0
 	mov x0, #0x3c5 /* M = EL1h, DAIF masked */
