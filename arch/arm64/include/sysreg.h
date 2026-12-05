@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -48,6 +48,18 @@
 
 /** Full system data synchronization barrier. */
 #define ARM64_DSB_SY() __asm__ volatile("dsb sy" ::: "memory")
+
+/** Data synchronization barrier, non-shareable domain: waits for the
+ *  TLB and cache maintenance issued before it to complete on this PE. */
+#define ARM64_DSB_NSH() __asm__ volatile("dsb nsh" ::: "memory")
+
+/** Invalidate every EL0/EL1 translation this PE holds -- after the
+ *  tables behind TTBR0_EL1 have been (re)written, before they are
+ *  first used. */
+#define ARM64_TLBI_VMALLE1() __asm__ volatile("tlbi vmalle1" ::: "memory")
+
+/** Invalidate this PE's entire instruction cache. */
+#define ARM64_IC_IALLU() __asm__ volatile("ic iallu" ::: "memory")
 
 /** SPSR_EL1 bits for the initial thread frame. */
 #define ARM64_SPSR_EL1H   0x5u  /* M = EL1h (SP_EL1)          */

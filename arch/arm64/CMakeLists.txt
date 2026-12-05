@@ -13,6 +13,7 @@ eas_library(eas_arch
         syscall.c
         thread.c
         cpu_idle.c
+        mmu.c
     CONFIG ARCH_ARM64
 )
 target_include_directories(eas_arch PRIVATE

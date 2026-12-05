@@ -230,6 +230,31 @@ add_executable(test_msgq
 )
 add_test(NAME test_msgq COMMAND test_msgq)
 
+# --- test_arm64_mmu ---------------------------------------------------------
+# arch/arm64/mmu.c derives its tables from CONFIG_RAM_BASE/SIZE alone, which
+# the host configuration does not define: each memory layout below is a
+# separate build of the test with those values on the command line.
+function(add_arm64_mmu_test name ram_base ram_size)
+    add_executable(${name} ${CMAKE_CURRENT_SOURCE_DIR}/test_arm64_mmu.c)
+    # After the global include path, so the host stubs win over the arm64
+    # headers of the same name.
+    target_include_directories(${name} PRIVATE ${EAS_ROOT}/arch/arm64/include)
+    target_compile_definitions(${name} PRIVATE
+        CONFIG_ARM64_MMU=1
+        CONFIG_RAM_BASE=${ram_base}
+        CONFIG_RAM_SIZE=${ram_size}
+    )
+    add_dependencies(${name} eas_host_kconfig)
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+# BCM2711: 947 MB from 0x80000, inside the first gigabyte.
+add_arm64_mmu_test(test_arm64_mmu_pi 0x80000 992477184)
+# QEMU virt: 128 MB from 1 GB, the first gigabyte left to devices.
+add_arm64_mmu_test(test_arm64_mmu_virt 0x40000000 0x8000000)
+# RAM straddling a 1 GB boundary: two level-2 tables.
+add_arm64_mmu_test(test_arm64_mmu_split 0x3FF00000 0x400000)
+
 # Ensure the Kconfig-generated autoconf.h is built before any test
 # target compiles (the kernel/heap sources include <eas/config.h>).
 foreach(_t test_string test_heap test_ringbuf test_mlist test_dlist

@@ -48,6 +48,9 @@ Or run a specific test binary directly:
 | `test_slist`    | `include/eas/slist.h` singly-linked list           |
 | `test_thread`   | `kernel/sched` + `kernel/thread` sleep/priority    |
 | `test_sem`      | `kernel/sem` semaphore init/take/give/wake         |
+| `test_event`    | `kernel/event` event flags                        |
+| `test_msgq`     | `kernel/msgq` message queue                       |
+| `test_arm64_mmu_pi`, `_virt`, `_split` | `arch/arm64/mmu.c` page tables and MMU enable sequence, one build per memory layout (BCM2711, QEMU virt, RAM across a 1 GB boundary) |
 
 ## Clean
 

@@ -30,5 +30,17 @@ config ARM64_TIMER_VIRT
 	  BCM2711 (Raspberry Pi 4B), where mainline Linux at EL1
 	  without KVM ticks on exactly this timer.
 
+config ARM64_MMU
+	bool "Run with the MMU and the caches enabled"
+	help
+	  Without the MMU every access at EL1 is to Device-nGnR memory:
+	  uncached, and required to be naturally aligned.  The C library
+	  assumes Normal memory (newlib's memset() writes 16 bytes at a
+	  time to any alignment) and real hardware faults on the first
+	  such call -- QEMU does not.  A board that selects this calls
+	  arm64_mmu_init() (arch/arm64/mmu.c) from eas_board_init(): RAM
+	  (CONFIG_RAM_BASE, CONFIG_RAM_SIZE) then becomes Normal
+	  write-back cacheable memory and everything else Device-nGnR,
+	  with virtual equal to physical.
 
 source "arch/arm64/Kconfig.gic"
