@@ -4,13 +4,25 @@
 #
 # The BCM2711: a GIC-400 interrupt controller, a PL011 UART at
 # 0xfe201000, and the ARM generic timer.  It runs on real hardware
-# (boards/raspi4b) and under QEMU's "raspi4b" machine
-# (boards/qemu/raspi4b); both boards select SOC_BCM2711.  The
-# peripheral base defaults live in Kconfig.defconfig.
+# (boards/raspi4b), which selects SOC_BCM2711.  The peripheral
+# inventory lives in bcm2711.dtsi (boards include it and enable the
+# instances they wire up); the peripheral base defaults live in
+# Kconfig.defconfig.
 
 config SOC_BCM2711
 	bool "Broadcom BCM2711 (Raspberry Pi 4, Cortex-A72)"
+	select ARM64_TIMER_VIRT
+	select ARM64_MMU
 	help
 	  Broadcom BCM2711 (aarch64, quad Cortex-A72): GIC-400, a PL011
 	  UART, and the ARM generic timer.  Used by the Raspberry Pi 4B
-	  board and QEMU's raspi4b machine.
+	  board.
+
+	  The tick runs on the virtual timer: the VideoCore firmware is
+	  known to deliver that line (GIC PPI 27) to a non-secure EL1
+	  kernel -- mainline Linux at EL1 without KVM ticks on it -- while
+	  the physical timer's (id 30) is not verified there.
+
+	  The port runs with the MMU and caches on (ARM64_MMU): without
+	  them RAM is Device memory, and newlib's first 16-byte memset()
+	  store to an 8-byte-aligned structure takes an alignment fault.

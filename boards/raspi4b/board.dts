@@ -2,72 +2,53 @@
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
  */
 
-/dts-v1/;
-
-/* Raspberry Pi 4B: BCM2711 peripherals.
+/*
+ * Raspberry Pi 4 Model B: what the board wires up on top of the
+ * SoC skeleton in <bcm2711/bcm2711.dtsi>.  Node/property names
+ * follow the Devicetree Specification and Linux conventions.
  *
- * The PL011 UART (UART0, /dev/ttyAMA0 on Linux) sits at 0xfe201000 on
- * GPIO14/15.  Its interrupt (GIC SPI 121) and the 48 MHz UART clock
- * fixed by the firmware (config.txt: enable_uart=1) match the QEMU
- * raspi4b model, so the same node description serves both targets.
- *
- * Node/property names follow the Devicetree Specification and Linux
- * conventions so the same source also documents the hardware.
+ * On the 40-pin header: UART0 on GPIO14/15 (pins 8/10), SPI0 on
+ * GPIO7..11, I2C1 on GPIO2/3 (pins 3/5).  I2C0 rides GPIO44/45
+ * (ID_SD/ID_SC) and the camera / display connectors.  There is no
+ * pinctrl node: the board hook (system.c) muxes the console pins to
+ * ALT0 itself (the VideoCore firmware does not, and no overlay is
+ * involved).
  */
 
+/dts-v1/;
+
+#include <bcm2711/bcm2711.dtsi>
+
 / {
-    model = "Raspberry Pi 4 Model B";
-    compatible = "raspberrypi,4-model-b";
-    #address-cells = <2>;
-    #size-cells = <2>;
+	model = "Raspberry Pi 4 Model B";
+	compatible = "raspberrypi,4-model-b", "brcm,bcm2711";
 
-    chosen {
-        stdout-path = "serial0:115200n8";
-    };
+	#address-cells = <2>;
+	#size-cells = <2>;
 
-    aliases {
-        serial0 = &uart0;
-        gpio0 = &gpio0;
-    };
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
 
-    soc {
-        #address-cells = <2>;
-        #size-cells = <2>;
-        compatible = "simple-bus";
-        ranges;
+	aliases {
+		serial0 = &uart0;
+		gpio0 = &gpio0;
+	};
+};
 
-        uart0: uart@fe201000 {
-            compatible = "arm,pl011";
-            reg = <0x0 0xfe201000 0x0 0x1000>;
-            interrupts = <153>;
-            clock-frequency = <48000000>;
-            current-speed = <115200>;
-            status = "okay";
-        };
+/* Console on the header pins, 115200n8 as the SoC file leaves it. */
+&uart0 {
+	status = "okay";
+};
 
-        gpio0: gpio@fe200000 {
-            compatible = "brcm,bcm2711-gpio";
-            reg = <0x0 0xfe200000 0x0 0x1000>;
-            status = "okay";
-        };
+&spi0 {
+	status = "okay";
+};
 
-        spi0: spi@fe204000 {
-            compatible = "brcm,bcm2711-spi";
-            reg = <0x0 0xfe204000 0x0 0x20>;
-            clock-frequency = <500000000>;
-            status = "okay";
-        };
+&i2c0 {
+	status = "okay";
+};
 
-        i2c0: i2c@fe205000 {
-            compatible = "brcm,bcm2711-i2c";
-            reg = <0x0 0xfe205000 0x0 0x24>;
-            status = "okay";
-        };
-
-        i2c1: i2c@fe804000 {
-            compatible = "brcm,bcm2711-i2c";
-            reg = <0x0 0xfe804000 0x0 0x24>;
-            status = "okay";
-        };
-    };
+&i2c1 {
+	status = "okay";
 };

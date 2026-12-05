@@ -9,8 +9,7 @@
 if SOC_BCM2711
 
 # ---- GIC-400 (BCM2711) ----------------------------------------------
-# The BCM2711 maps the GIC at ctrl_base(0xff800000) + 0x40000 (both
-# on real hardware and under QEMU's raspi4b machine):
+# The BCM2711 maps the GIC at ctrl_base(0xff800000) + 0x40000:
 #   GICD = 0xff841000,  GICC = 0xff842000
 
 config GICD_BASE

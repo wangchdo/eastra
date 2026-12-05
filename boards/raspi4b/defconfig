@@ -6,10 +6,20 @@
 # The image is linked at 0x80000: the VideoCore firmware loads
 # kernel8.img there and starts CPU0 at that address.  The first 512 KiB
 # of DRAM stay reserved for the firmware (armstub / spin tables / GPU
-# data), so the usable RAM length is 2 GiB - 512 KiB.
+# data), so the usable RAM starts there.
+#
+# The size is what the firmware grants the ARM, not what the board
+# has.  The Pi 4B ships with 1, 2, 4 or 8 GB, but the firmware's
+# GET_ARM_MEMORY answer only ever covers the first GB minus its own
+# gpu_mem: the firmware reports 1023 MB in that GB, so with the shipped
+# config.txt (gpu_mem=76) the grant is 0x3B300000 bytes, and
+# the DRAM above is not one contiguous run (on BCM2711 the window at
+# 0xC0000000..0xFFFFFFFF is peripherals, not memory).  The board hook
+# checks the firmware's answer against this size at boot; using the
+# RAM beyond the first GB is a follow-up.
 
 CONFIG_RAM_BASE=0x00080000
-CONFIG_RAM_SIZE=2146959360
+CONFIG_RAM_SIZE=992477184
 
 CONFIG_SERIAL=y
 CONFIG_SHELL_STACK_SIZE=4096

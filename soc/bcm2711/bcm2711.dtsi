@@ -1,0 +1,200 @@
+/*
+ * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+ */
+
+/*
+ * Broadcom BCM2711 SoC skeleton: the on-chip peripherals this port
+ * has drivers for, at their ARM-side addresses (the peripherals
+ * window at 0xfe000000; Linux describes the same block at
+ * 0x7e000000 in the VideoCore view).  Board files include this and
+ * enable what they wire up:
+ *
+ *     #include <bcm2711/bcm2711.dtsi>
+ *
+ *     &uart0 { status = "okay"; };
+ *
+ * Everything here is disabled except the always-on GPIO bank; which
+ * pins carry a peripheral, and every external chip, are board facts
+ * and stay in board.dts.
+ *
+ * Interrupt numbers are GIC interrupt ids: 32 + the BCM2711 "GPU
+ * interrupt" bit (Linux writes the same line as GIC_SPI n).  The SPI
+ * and I2C drivers are polled and take no interrupt.
+ *
+ * Clocks: the PL011s run from a fixed 48 MHz; SPI and I2C divide the
+ * VPU core clock, 500 MHz as the Pi firmware leaves it (config.txt
+ * pins core_freq=500; a board running another core clock overrides
+ * clock-frequency at its references).
+ *
+ * Only the instances a board enables are exercised on that board
+ * (boards/raspi4b: uart0, spi0, i2c0, i2c1); the rest of the
+ * inventory is silicon fact, not tested code.  The auxiliary SPI1 /
+ * SPI2 are a different block and are not listed.
+ */
+
+/ {
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+		interrupt-parent = <&gic>;
+
+		/* GIC-400: the interrupt controller every interrupts = <n>
+		 * property refers to (distributor at 0xff841000, CPU
+		 * interface at 0xff842000).  One cell, and it holds the GIC
+		 * interrupt id itself (SGI 0..15, PPI 16..31, SPI 32 and
+		 * up): ARM's own binding spells an SPI as <type id flags>,
+		 * but the generator consumes the bare id, as the STM32
+		 * skeleton does with the NVIC's line numbers. */
+		gic: interrupt-controller@ff841000 {
+			compatible = "arm,gic-400";
+			reg = <0x0 0xff841000 0x0 0x1000>, <0x0 0xff842000 0x0 0x2000>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+		};
+
+		/* GPIO bank: 58 pins, an always-on chip resource (the
+		 * board hook muxes pins through it), no init hook. */
+		gpio0: gpio@fe200000 {
+			compatible = "brcm,bcm2711-gpio";
+			reg = <0x0 0xfe200000 0x0 0x1000>;
+			ngpios = <58>;
+			status = "okay";
+		};
+
+		/* PL011 UARTs.  uart0 is the one boards route to the
+		 * 40-pin header (GPIO14/15); uart2..uart5 sit on header
+		 * alternates. */
+		uart0: uart@fe201000 {
+			compatible = "arm,pl011";
+			reg = <0x0 0xfe201000 0x0 0x1000>;
+			interrupts = <153>;
+			clock-frequency = <48000000>;
+			current-speed = <115200>;
+			status = "disabled";
+		};
+
+		uart2: uart@fe201400 {
+			compatible = "arm,pl011";
+			reg = <0x0 0xfe201400 0x0 0x1000>;
+			interrupts = <157>;
+			clock-frequency = <48000000>;
+			current-speed = <115200>;
+			status = "disabled";
+		};
+
+		uart3: uart@fe201600 {
+			compatible = "arm,pl011";
+			reg = <0x0 0xfe201600 0x0 0x1000>;
+			interrupts = <158>;
+			clock-frequency = <48000000>;
+			current-speed = <115200>;
+			status = "disabled";
+		};
+
+		uart4: uart@fe201800 {
+			compatible = "arm,pl011";
+			reg = <0x0 0xfe201800 0x0 0x1000>;
+			interrupts = <159>;
+			clock-frequency = <48000000>;
+			current-speed = <115200>;
+			status = "disabled";
+		};
+
+		uart5: uart@fe201a00 {
+			compatible = "arm,pl011";
+			reg = <0x0 0xfe201a00 0x0 0x1000>;
+			interrupts = <160>;
+			clock-frequency = <48000000>;
+			current-speed = <115200>;
+			status = "disabled";
+		};
+
+		/* SPI masters: spi0 is the classic one on GPIO7..11, the
+		 * others share its IP. */
+		spi0: spi@fe204000 {
+			compatible = "brcm,bcm2711-spi";
+			reg = <0x0 0xfe204000 0x0 0x20>;
+			clock-frequency = <500000000>;
+			status = "disabled";
+		};
+
+		spi3: spi@fe204600 {
+			compatible = "brcm,bcm2711-spi";
+			reg = <0x0 0xfe204600 0x0 0x20>;
+			clock-frequency = <500000000>;
+			status = "disabled";
+		};
+
+		spi4: spi@fe204800 {
+			compatible = "brcm,bcm2711-spi";
+			reg = <0x0 0xfe204800 0x0 0x20>;
+			clock-frequency = <500000000>;
+			status = "disabled";
+		};
+
+		spi5: spi@fe204a00 {
+			compatible = "brcm,bcm2711-spi";
+			reg = <0x0 0xfe204a00 0x0 0x20>;
+			clock-frequency = <500000000>;
+			status = "disabled";
+		};
+
+		spi6: spi@fe204c00 {
+			compatible = "brcm,bcm2711-spi";
+			reg = <0x0 0xfe204c00 0x0 0x20>;
+			clock-frequency = <500000000>;
+			status = "disabled";
+		};
+
+		/* BSC I2C masters. */
+		i2c0: i2c@fe205000 {
+			compatible = "brcm,bcm2711-i2c";
+			reg = <0x0 0xfe205000 0x0 0x24>;
+			status = "disabled";
+		};
+
+		i2c1: i2c@fe804000 {
+			compatible = "brcm,bcm2711-i2c";
+			reg = <0x0 0xfe804000 0x0 0x24>;
+			status = "disabled";
+		};
+
+		i2c2: i2c@fe805000 {
+			compatible = "brcm,bcm2711-i2c";
+			reg = <0x0 0xfe805000 0x0 0x24>;
+			status = "disabled";
+		};
+
+		i2c3: i2c@fe805800 {
+			compatible = "brcm,bcm2711-i2c";
+			reg = <0x0 0xfe805800 0x0 0x24>;
+			status = "disabled";
+		};
+
+		i2c4: i2c@fe806000 {
+			compatible = "brcm,bcm2711-i2c";
+			reg = <0x0 0xfe806000 0x0 0x24>;
+			status = "disabled";
+		};
+
+		i2c5: i2c@fe806800 {
+			compatible = "brcm,bcm2711-i2c";
+			reg = <0x0 0xfe806800 0x0 0x24>;
+			status = "disabled";
+		};
+
+		i2c6: i2c@fe807000 {
+			compatible = "brcm,bcm2711-i2c";
+			reg = <0x0 0xfe807000 0x0 0x24>;
+			status = "disabled";
+		};
+
+		i2c7: i2c@fe807800 {
+			compatible = "brcm,bcm2711-i2c";
+			reg = <0x0 0xfe807800 0x0 0x24>;
+			status = "disabled";
+		};
+	};
+};

@@ -1,12 +1,34 @@
 # eastra boot configuration for Raspberry Pi 4B.
-# Copy to the FAT32 boot partition of the SD card.
+# Copied to the first FAT32 partition of the boot card.
 
-# 64-bit raw kernel image loaded at 0x80000.
+# 64-bit raw kernel image: the VideoCore firmware (start4.elf) loads
+# kernel8.img at 0x80000 and enters it on CPU 0 at EL2, non-secure,
+# MMU off -- the kernel drops to EL1 itself.
 arm_64bit=1
 kernel=kernel8.img
 
-# Primary UART = PL011 (UART0, 0xfe201000) on GPIO14/15, clock fixed
-# at 48 MHz (matches board.dts).  disable-bt moves the PL011 off
-# Bluetooth so it lands on the header pins.
+# The console: PL011 UART0 on GPIO14/15 (header pins 8/10), 115200
+# 8N1, its clock fixed at 48 MHz (board.dts says the same).  The
+# kernel muxes the pins itself -- the firmware leaves them alone --
+# and takes the UART over from scratch, so no overlay is involved.
 enable_uart=1
-dtoverlay=disable-bt
+
+# Bring-up aid: start4.elf's own log on the serial console.  It ends
+# where the kernel starts; drop the line once the board boots.
+uart_2ndstage=1
+
+# Pin the VPU/core clock the I2C and SPI dividers assume (the Pi 4
+# nominal; written down so the firmware cannot scale it down when
+# idle).
+core_freq=500
+
+# The firmware keeps gpu_mem for the GPU and grants the ARM the rest
+# of the first GB.  The image is linked for exactly this setting (the
+# firmware reports 1023 MB in that GB; 947 MB granted), and the board
+# hook checks the grant at boot.
+# It is the Pi 4 default, written down so that neither a camera nor
+# a config change can move it.  Do not use the 16 MB minimum here:
+# with it the bootloader expects the cut-down firmware
+# (start4cd.elf + fixup4cd.dat) and stops with "Firmware not found"
+# (ERROR: 4, four ACT flashes) when only start4.elf is on the card.
+gpu_mem=76
