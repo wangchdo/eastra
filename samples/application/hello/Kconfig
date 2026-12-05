@@ -1,0 +1,19 @@
+#
+# Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+#
+
+menu "Hello world sample"
+
+config SAMPLE_HELLO
+	bool "Hello world (board bring-up)"
+	default n
+	help
+	  An application sample: overrides the board's weak main() and
+	  prints a banner, then a one-second heartbeat.  All printk: the
+	  banner needs only the console, the heartbeat needs the timer
+	  interrupt, the tick and the scheduler -- which makes the split
+	  between "console works" and "kernel works" visible at a glance
+	  on a board that is being brought up.  Only one application
+	  sample may be linked into an image.
+
+endmenu
