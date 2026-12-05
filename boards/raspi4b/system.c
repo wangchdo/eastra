@@ -17,13 +17,15 @@
  * PL011 itself, initializes the GIC, the console UART and the
  * interrupt-driven console stream, reports what the timer and the
  * GIC look like, checks the RAM the firmware granted against what
- * the image was linked for, and brings up the BSC I2C controllers
- * and SPI0.  Last comes the MMU (arch/arm64/mmu.c): until then every
- * access is to uncached, alignment-checked Device memory -- which is
- * what keeps the mailbox exchange honest -- and afterwards RAM is
- * cacheable, as the C library assumes.  eas_boot() then initializes
- * the kernel objects.  Interrupts are left disabled here; the first
- * eret into the initial thread enables them.
+ * the image was linked for, and turns the MMU on (arch/arm64/mmu.c):
+ * until then every access is to uncached, alignment-checked Device
+ * memory -- which is what keeps the mailbox exchange honest -- and
+ * afterwards RAM is cacheable, as the C library assumes.  The other
+ * DT instances (I2C0, I2C1, SPI0, and the console UART again) come
+ * up from the generated dt_init_early(), the first EARLY entry, as
+ * on every board.  eas_boot() then initializes the kernel objects.
+ * Interrupts are left disabled here; the first eret into the initial
+ * thread enables them.
  */
 
 #include <eas/config.h>
@@ -174,12 +176,6 @@ void eas_board_init(void)
 	gic_report();
 
 	board_firmware_mem();
-
-	/* Bring up the BSC I2C controllers and SPI0 (the GPIO bank
-	 * needs no init). */
-	DT_I2C0_INIT();
-	DT_I2C1_INIT();
-	DT_SPI0_INIT();
 
 	/* Last: RAM becomes cacheable from here on, and the VideoCore
 	 * firmware is not part of the ARM's caches -- the mailbox

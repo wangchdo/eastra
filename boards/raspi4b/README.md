@@ -7,11 +7,13 @@ is the whole observation surface.
 
 > Status: boots on real hardware.  Verified there: the firmware loads
 > the image and enters it at EL2, the kernel drops to EL1, the PL011
-> console works, the firmware's mailbox reports the RAM grant, the
-> MMU and caches come on, the 1 kHz tick beats, the scheduler sleeps
-> and wakes, and the shell prints its prompt.  The rest of this file
-> is the bring-up record and checklist -- update it as the board talks
-> back.
+> console works both ways (`help` answers), the firmware's mailbox
+> reports the RAM grant, the MMU and caches come on, the 1 kHz tick
+> beats at exactly 1000 ticks per second, the scheduler sleeps and
+> wakes, the shell prints its prompt, `heap` validates the 992 MB
+> heap, and `test_kernel` passes every suite it carries (thread, sem,
+> mm, sched, mutex, event, msgq, work).  The rest of this file is the
+> bring-up record and checklist -- update it as the board talks back.
 >
 > What *is* verified on this board is the boot layout: the same two
 > firmware files and `config.txt` lines boot a mainline Linux built
@@ -38,8 +40,10 @@ is the whole observation surface.
    hook (`system.c`) muxes GPIO14/15 to the PL011 -- the firmware
    does not; that is the operating system's job -- brings up the
    GIC and the console, prints what it found, asks the firmware over
-   its mailbox how much RAM it granted (`GET_ARM_MEMORY`), inits I2C
-   and SPI, and turns the MMU and caches on.
+   its mailbox how much RAM it granted (`GET_ARM_MEMORY`), and turns
+   the MMU and caches on.  The other DT instances (I2C0, I2C1, SPI0)
+   then come up from the generated `dt_init_early()`, as on every
+   board.
 
 ## Build
 
@@ -53,7 +57,10 @@ then it returns and leaves the console to the shell.
 
 Artifacts in `build/hello/`: `eastra.elf` and the SD-card image
 `kernel8.img` (the ELF's load segments as a flat binary, which is
-what the firmware loads at 0x80000).
+what the firmware loads at 0x80000).  Without `--app`,
+`python build.py raspi4b` builds the platform checkout alone, with
+the board's default `main()`, into `build/raspi4b/`; `--module` rides
+samples on top, as on any board.
 
 The tick runs on the **virtual timer** (`SOC_BCM2711` selects
 `ARM64_TIMER_VIRT`, GIC PPI 27): on a non-secure EL1 kernel that is
@@ -127,6 +134,15 @@ which `build.py --full` deletes.  eastra reads none of the three at
 run time (its device tree is compiled in), but every boot card known
 to work on this board carries them.
 
+They come with the script: on first use it downloads them from the
+`raspberrypi/firmware` repository on GitHub into `.cache/pi4_firmware/`
+and reuses them from there.  To supply them by hand instead --
+offline, or pinned to the release a board is known to boot -- drop
+the three files into that directory first; they are also on every
+Raspberry Pi OS card (`/boot/firmware/` on the running system).
+`start4.elf` and `fixup4.dat` are a matched pair: take them from the
+same release.
+
 `config.txt`:
 
 - `arm_64bit=1`, `kernel=kernel8.img`: as above.
@@ -175,7 +191,8 @@ Power on with the card in (and no USB disk).  In order:
 | ACT LED: 7 quick flashes | the firmware misses `kernel8.img` | files on the card; `arm_64bit=1`? |
 | no LED activity at all | the card does not boot | card unreadable by the Pi, no FAT partition, or a USB disk picked first |
 | start4.elf log, then silence | the image never runs, or prints nothing | EL2 drop (`head.S`), PL011 clock/baud (48 MHz -> IBRD 26, FBRD 3), GPIO14/15 mux, wiring (TX/RX crossed? GND?) |
-| `raspi4b boot`, nothing after | hang between the console and the RAM check or I2C/SPI init | mailbox wait is bounded, so the hang is elsewhere -- I2C/SPI init |
+| `raspi4b boot`, then nothing | the firmware mailbox exchange hung | its waits are bounded, so look again at `board_firmware_mem()` |
+| `MMU on` line, then no `main_entry` | a driver hung in the generated `dt_init_early()` (EARLY prio 0: I2C0, I2C1, UART0, SPI0) | the BCM2711 I2C / SPI init paths |
 | stops after the `firmware grants` line, no `MMU on` line | the MMU turn-on faulted: a wrong table faults the very next instruction fetch, silently | the descriptors, TCR/MAIR and the enable order in `arch/arm64/mmu.c` |
 | `generic timer counter is not running` | the counter is halted | the counter's own enable (CNTCR); a board-hook job |
 | `[hello]` banner, no beats | **console works, tick does not**: the first one-second sleep never returns | CNTHCTL access at EL1 (`head.S`), the GIC enable of PPI 27 |
@@ -202,9 +219,17 @@ Notes:
 
 ## Not exercised on hardware yet
 
-Console input beyond the prompt (`help` over the serial line), the
-I2C / SPI / GPIO drivers (the QEMU model had no timing), USB (no
-driver).
+The I2C / SPI drivers beyond their init -- the init runs on hardware
+at every boot, through `dt_init_early()`, but no transfer has been
+made yet, and before one can mean anything their pins have to be
+routed: the board hook only muxes the console pins, so I2C1's
+GPIO2/3 and SPI0's GPIO7..11 still have to be switched to ALT0 (the
+firmware does not do it, and neither do the drivers).  The GPIO
+driver beyond the console pins, USB (no driver).  Nothing is attached
+to the I2C bus yet; the `i2c` command's 0x48 demo expects a sensor
+only the former QEMU model provided.  (What is known of I2C on
+hardware: the `i2c` scan of that empty, unmuxed bus returns after its
+112 probes without hanging, with 0 devices.)
 
 Secondary cores are out of scope by design: the kernel is
 single-core, the firmware releases CPU0 alone, and `head.S` parks
