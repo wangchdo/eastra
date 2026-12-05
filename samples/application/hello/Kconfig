@@ -9,11 +9,26 @@ config SAMPLE_HELLO
 	default n
 	help
 	  An application sample: overrides the board's weak main() and
-	  prints a banner, then a one-second heartbeat.  All printk: the
-	  banner needs only the console, the heartbeat needs the timer
-	  interrupt, the tick and the scheduler -- which makes the split
-	  between "console works" and "kernel works" visible at a glance
-	  on a board that is being brought up.  Only one application
-	  sample may be linked into an image.
+	  prints a banner, then a few one-second heartbeats with the tick
+	  count after each.  All printk: the banner needs only the
+	  console, the heartbeats need the timer interrupt, the tick and
+	  the scheduler -- which makes the split between "console works"
+	  and "kernel works" visible at a glance on a board that is being
+	  brought up.  It then returns and leaves the console to the
+	  shell.  Only one application sample may be linked into an image.
+
+config SAMPLE_HELLO_HEARTBEATS
+	int "Heartbeats to print before the sample returns"
+	default 3
+	range 0 3600
+	depends on SAMPLE_HELLO
+	help
+	  The sample sleeps a second at a time and prints the tick after
+	  every sleep.  The first beat needs the timer interrupt, the
+	  tick and the scheduler; the second needs the tick to have
+	  re-armed itself, which a single beat cannot show; and their
+	  spacing shows the rate.  After this many beats the sample
+	  returns and the console is the shell's.  0 beats forever, a
+	  liveness line every second, for watching a board idle.
 
 endmenu

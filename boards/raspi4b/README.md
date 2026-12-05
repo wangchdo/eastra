@@ -44,8 +44,10 @@ is the whole observation surface.
 ## Build
 
 The first application for the bring-up is
-`samples/application/hello`: a banner on the console, then a
-one-second heartbeat.
+`samples/application/hello`: a banner on the console, then three
+one-second heartbeats with the tick count -- the first needs the
+timer interrupt, the second its re-arm, their spacing the rate -- and
+then it returns and leaves the console to the shell.
 
     python build.py --app hello raspi4b
 
@@ -160,11 +162,11 @@ Power on with the card in (and no USB disk).  In order:
 
     [hello] eastra says hello
     [hello] RAM at 0x80000, kernel heap 969055 KB; tick 1000 Hz
-    [hello] heartbeat every second -- stopping here means the tick is dead
-    $ [hello] alive 1 s (tick 1017, heap 969055 KB free)
-    [hello] alive 2 s (tick 2018, heap 969055 KB free)
-    $                       <- the shell's prompt; Enter brings another
-    [hello] alive 3 s ...
+    $ [hello] beat 1/3: tick 1010
+    [hello] beat 2/3: tick 2010
+    [hello] beat 3/3: tick 3010
+    [hello] 1000 ticks per beat at 1000 Hz -- done
+    $                       <- the console is the shell's from here on
 
 | you see | meaning | look at |
 |---|---|---|
@@ -176,8 +178,10 @@ Power on with the card in (and no USB disk).  In order:
 | `raspi4b boot`, nothing after | hang between the console and the RAM check or I2C/SPI init | mailbox wait is bounded, so the hang is elsewhere -- I2C/SPI init |
 | stops after the `firmware grants` line, no `MMU on` line | the MMU turn-on faulted: a wrong table faults the very next instruction fetch, silently | the descriptors, TCR/MAIR and the enable order in `arch/arm64/mmu.c` |
 | `generic timer counter is not running` | the counter is halted | the counter's own enable (CNTCR); a board-hook job |
-| hello lines, no heartbeat | **console works, tick does not**: timer interrupt | CNTHCTL access at EL1 (`head.S`), the GIC enable of PPI 27 |
-| heartbeat and `$ ` prompt, no reply to `help` | RX path: pin mux, adapter TX, stale FIFO | wiring, `uart_pl011` RX |
+| `[hello]` banner, no beats | **console works, tick does not**: the first one-second sleep never returns | CNTHCTL access at EL1 (`head.S`), the GIC enable of PPI 27 |
+| fewer beats than the three configured | the tick fired once and did not re-arm | `arch_timer_rearm()` |
+| all three beats, but the rate line is far from 1000 ticks per beat | the tick runs at the wrong rate | CNTFRQ as the board hook prints it, `arch_timer_init()` |
+| the beats and the `$ ` prompt, but no reply to `help` | RX path: pin mux, adapter TX, stale FIFO | wiring, `uart_pl011` RX |
 | `unknown trap: ESR=<n>`, then `exception: EC=<n> @ pc=...` | a synchronous fault; the two lines say what and where | EC 0x25 with ISS 0x21 in the ESR = alignment fault on a load/store (only while the MMU is off: then every access is Device-type and must be aligned); 0x07 = trapped FP/SIMD; 0x18 = trapped system register access |
 
 Notes:
