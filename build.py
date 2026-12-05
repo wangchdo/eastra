@@ -14,9 +14,11 @@
 #             configure and build from scratch
 #   --build   incremental build: (re)configure and build without
 #             wiping, so only changed inputs rebuild
-#   --run     run the image: boot it under QEMU (qemu/ boards and
-#             the raspi4b smoke target) or flash it on the hardware
-#             board via OpenOCD (everything else)
+#   --run     run the image: boot it under QEMU (qemu/ boards) or
+#             flash it on the hardware board via OpenOCD (everything
+#             else).  raspi4b has no debugger path: it boots off
+#             its SD card (boards/raspi4b/README.md), so --run only
+#             points there.
 #
 # With no options the image is just built (--build); pass --run to
 # boot/flash it.
@@ -67,7 +69,6 @@ BOARD_ALIASES = {
     "--qemu_stm32": "qemu/b-l475",
     "--qemu_rv32": "qemu/riscv32",
     "--qemu_rv64": "qemu/riscv64",
-    "--qemu_pi4b": "qemu/raspi4b",
     "--raspi4b": "raspi4b",
     "--stm32": "stm32f407zg-explorer",
 }
@@ -78,8 +79,7 @@ USAGE_BOARDS = [
     ("qemu/b-l475", "QEMU b-l475e-iot01a (STM32L4x5, Cortex-M4)"),
     ("qemu/riscv32", "QEMU virt RISC-V 32-bit"),
     ("qemu/riscv64", "QEMU virt RISC-V 64-bit"),
-    ("qemu/raspi4b", "QEMU raspi4b (BCM2711, Cortex-A72)"),
-    ("raspi4b", "Raspberry Pi 4B (real hardware, QEMU smoke test)"),
+    ("raspi4b", "Raspberry Pi 4B (real hardware, boots kernel8.img off the SD card)"),
     ("stm32f407zg-explorer", "STM32F407ZG-Explorer (Cortex-M4)"),
     ("nrf5340dk", "Nordic nRF5340 DK, app core (Cortex-M33)"),
 ]
@@ -257,8 +257,13 @@ def main():
         if not (build_dir / "build.ninja").exists():
             fail(f"{build_dir} is not configured; "
                  "run with --build (or --full) first")
-        if board.startswith("qemu/") or board == "raspi4b":
+        if board.startswith("qemu/"):
             run(["cmake", "--build", build_dir, "--target", "qemu"])
+        elif board == "raspi4b":
+            # No J-Link/OpenOCD on this one: the VideoCore firmware
+            # boots kernel8.img off the SD card.
+            fail("raspi4b boots from its SD card, there is nothing to --run; "
+                 "populate the card with scripts/raspi4b_sdcard.py")
         else:
             run(["cmake", "--build", build_dir, "--target", "flash"])
 
