@@ -1,12 +1,13 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  *
- * Host-side test for eas_heap.  Compile with:
- *   gcc -Wall -Wextra -Werror -Iinclude -o test_heap test/test_heap.c \
- *       kernel/mm/heap_init.c kernel/mm/heap_malloc.c \
- *       kernel/mm/heap_free.c  kernel/mm/heap_extra.c \
- *       kernel/mm/heap_info.c
+ * Host-side test for eas_heap: lib/heap/heap.c over the TLSF engine.
+ * The CMakeLists links both with the log stand-in (log_stub.c); by
+ * hand:
+ *   gcc -Wall -Wextra -Werror -Iinclude -I<build>/include -o test_heap \
+ *       test/host/test_heap.c lib/heap/heap.c lib/heap/tlsf.c \
+ *       test/host/log_stub.c
  */
 
 #include <stdio.h>

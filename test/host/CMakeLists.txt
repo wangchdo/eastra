@@ -16,6 +16,15 @@ cmake_minimum_required(VERSION 3.13)
 # Repository root (one level above test/)
 set(EAS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 
+# The heap as the target build links it -- lib/heap/heap.c over the
+# TLSF engine -- plus the host stand-in for the log subsystem heap.c
+# reports through.  One definition for every test that needs a heap.
+set(EAS_HOST_HEAP_SOURCES
+    ${EAS_ROOT}/lib/heap/heap.c
+    ${EAS_ROOT}/lib/heap/tlsf.c
+    ${EAS_ROOT}/test/host/log_stub.c
+)
+
 # ---- Kconfig ---------------------------------------------------------
 # Generate include/generated/autoconf.h from test/host/host_defconfig
 # so the kernel/heap sources compiled here see the same CONFIG_* macros
@@ -97,11 +106,7 @@ add_test(NAME test_string COMMAND test_string)
 # --- test_heap --------------------------------------------------------------
 add_executable(test_heap
     ${CMAKE_CURRENT_SOURCE_DIR}/test_heap.c
-    ${EAS_ROOT}/lib/heap/heap_init.c
-    ${EAS_ROOT}/lib/heap/heap_malloc.c
-    ${EAS_ROOT}/lib/heap/heap_free.c
-    ${EAS_ROOT}/lib/heap/heap_extra.c
-    ${EAS_ROOT}/lib/heap/heap_info.c
+    ${EAS_HOST_HEAP_SOURCES}
 )
 add_test(NAME test_heap COMMAND test_heap)
 
@@ -125,9 +130,18 @@ add_executable(test_slist ${CMAKE_CURRENT_SOURCE_DIR}/test_slist.c)
 add_test(NAME test_slist COMMAND test_slist)
 
 # --- test_thread ------------------------------------------------------------
-# (mutex.c: thread.c's exit/delete path calls eas_mutex_force_release)
-add_executable(test_thread
-    ${CMAKE_CURRENT_SOURCE_DIR}/test_thread.c
+# The kernel as the target build links it, plus the host arch stubs: every
+# kernel test links all of it.  The units are interdependent -- thread.c's
+# exit and delete paths release held mutexes -- so a per-test subset
+# breaks at link time whenever one unit gains a call into another.  The
+# tests differ only in the subsystem file they add.
+#
+# kernel/work.c is not in the list: the host configuration runs without
+# the workqueue (host_defconfig says why), and the file does not compile
+# without it.  A host workqueue test needs the file here, the option on,
+# and another look at the "only the idle thread is left" assumptions in
+# test_thread.c.
+set(EAS_HOST_KERNEL_SOURCES
     ${EAS_ROOT}/kernel/thread.c
     ${EAS_ROOT}/kernel/mm.c
     ${EAS_ROOT}/kernel/sched.c
@@ -135,98 +149,49 @@ add_executable(test_thread
     ${EAS_ROOT}/kernel/timer.c
     ${EAS_ROOT}/kernel/init.c
     ${EAS_ROOT}/kernel/irq.c
-    ${EAS_ROOT}/test/host/arch_stub.c
     ${EAS_ROOT}/kernel/sem.c
     ${EAS_ROOT}/kernel/mutex.c
-    ${EAS_ROOT}/lib/heap/heap_init.c
-    ${EAS_ROOT}/lib/heap/heap_malloc.c
-    ${EAS_ROOT}/lib/heap/heap_free.c
-    ${EAS_ROOT}/lib/heap/heap_extra.c
-    ${EAS_ROOT}/lib/heap/heap_info.c
+    ${EAS_ROOT}/test/host/arch_stub.c
+)
+
+add_executable(test_thread
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_thread.c
+    ${EAS_HOST_KERNEL_SOURCES}
+    ${EAS_HOST_HEAP_SOURCES}
 )
 add_test(NAME test_thread COMMAND test_thread)
 
 # --- test_sem ---------------------------------------------------------------
 add_executable(test_sem
     ${CMAKE_CURRENT_SOURCE_DIR}/test_sem.c
-    ${EAS_ROOT}/kernel/thread.c
-    ${EAS_ROOT}/kernel/mm.c
-    ${EAS_ROOT}/kernel/sched.c
-    ${EAS_ROOT}/kernel/clock.c
-    ${EAS_ROOT}/kernel/timer.c
-    ${EAS_ROOT}/kernel/init.c
-    ${EAS_ROOT}/kernel/irq.c
-    ${EAS_ROOT}/test/host/arch_stub.c
-    ${EAS_ROOT}/kernel/sem.c
-    ${EAS_ROOT}/lib/heap/heap_init.c
-    ${EAS_ROOT}/lib/heap/heap_malloc.c
-    ${EAS_ROOT}/lib/heap/heap_free.c
-    ${EAS_ROOT}/lib/heap/heap_extra.c
-    ${EAS_ROOT}/lib/heap/heap_info.c
+    ${EAS_HOST_KERNEL_SOURCES}
+    ${EAS_HOST_HEAP_SOURCES}
 )
 add_test(NAME test_sem COMMAND test_sem)
 
 # --- test_mutex -------------------------------------------------------------
 add_executable(test_mutex
     ${CMAKE_CURRENT_SOURCE_DIR}/test_mutex.c
-    ${EAS_ROOT}/kernel/thread.c
-    ${EAS_ROOT}/kernel/mm.c
-    ${EAS_ROOT}/kernel/sched.c
-    ${EAS_ROOT}/kernel/clock.c
-    ${EAS_ROOT}/kernel/timer.c
-    ${EAS_ROOT}/kernel/init.c
-    ${EAS_ROOT}/kernel/irq.c
-    ${EAS_ROOT}/test/host/arch_stub.c
-    ${EAS_ROOT}/kernel/sem.c
-    ${EAS_ROOT}/kernel/mutex.c
-    ${EAS_ROOT}/lib/heap/heap_init.c
-    ${EAS_ROOT}/lib/heap/heap_malloc.c
-    ${EAS_ROOT}/lib/heap/heap_free.c
-    ${EAS_ROOT}/lib/heap/heap_extra.c
-    ${EAS_ROOT}/lib/heap/heap_info.c
+    ${EAS_HOST_KERNEL_SOURCES}
+    ${EAS_HOST_HEAP_SOURCES}
 )
 add_test(NAME test_mutex COMMAND test_mutex)
 
 # --- test_event -------------------------------------------------------------
 add_executable(test_event
     ${CMAKE_CURRENT_SOURCE_DIR}/test_event.c
-    ${EAS_ROOT}/kernel/thread.c
-    ${EAS_ROOT}/kernel/mm.c
-    ${EAS_ROOT}/kernel/sched.c
-    ${EAS_ROOT}/kernel/clock.c
-    ${EAS_ROOT}/kernel/timer.c
-    ${EAS_ROOT}/kernel/init.c
-    ${EAS_ROOT}/kernel/irq.c
-    ${EAS_ROOT}/test/host/arch_stub.c
-    ${EAS_ROOT}/kernel/sem.c
-    ${EAS_ROOT}/kernel/mutex.c
     ${EAS_ROOT}/kernel/event.c
-    ${EAS_ROOT}/lib/heap/heap_init.c
-    ${EAS_ROOT}/lib/heap/heap_malloc.c
-    ${EAS_ROOT}/lib/heap/heap_free.c
-    ${EAS_ROOT}/lib/heap/heap_extra.c
-    ${EAS_ROOT}/lib/heap/heap_info.c
+    ${EAS_HOST_KERNEL_SOURCES}
+    ${EAS_HOST_HEAP_SOURCES}
 )
 add_test(NAME test_event COMMAND test_event)
 
 # --- test_msgq --------------------------------------------------------------
 add_executable(test_msgq
     ${CMAKE_CURRENT_SOURCE_DIR}/test_msgq.c
-    ${EAS_ROOT}/kernel/thread.c
-    ${EAS_ROOT}/kernel/mm.c
-    ${EAS_ROOT}/kernel/sched.c
-    ${EAS_ROOT}/kernel/clock.c
-    ${EAS_ROOT}/kernel/timer.c
-    ${EAS_ROOT}/kernel/init.c
-    ${EAS_ROOT}/kernel/irq.c
-    ${EAS_ROOT}/test/host/arch_stub.c
-    ${EAS_ROOT}/kernel/sem.c
     ${EAS_ROOT}/kernel/msgq.c
-    ${EAS_ROOT}/lib/heap/heap_init.c
-    ${EAS_ROOT}/lib/heap/heap_malloc.c
-    ${EAS_ROOT}/lib/heap/heap_free.c
-    ${EAS_ROOT}/lib/heap/heap_extra.c
-    ${EAS_ROOT}/lib/heap/heap_info.c
+    ${EAS_HOST_KERNEL_SOURCES}
+    ${EAS_HOST_HEAP_SOURCES}
 )
 add_test(NAME test_msgq COMMAND test_msgq)
 

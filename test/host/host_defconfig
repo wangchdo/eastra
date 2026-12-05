@@ -14,3 +14,12 @@
 
 # Heap allocator
 CONFIG_HEAP_STATS=y
+
+# No workqueue.  eas_kernel_init() would otherwise start the workqueue
+# thread (kernel/work.c), and on the host that thread stays ready for
+# good: nothing ever runs its blocking eas_sem_take(), because the
+# host never switches into a thread's entry.  The kernel tests assume
+# that the threads they create are the only ones the scheduler has to
+# choose between -- down to "only the idle thread is left".  There is
+# no host workqueue test to lose by this; targets keep the default.
+# CONFIG_WORKQUEUE is not set

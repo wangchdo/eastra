@@ -52,6 +52,23 @@ Or run a specific test binary directly:
 | `test_msgq`     | `kernel/msgq` message queue                       |
 | `test_arm64_mmu_pi`, `_virt`, `_split` | `arch/arm64/mmu.c` page tables and MMU enable sequence, one build per memory layout (BCM2711, QEMU virt, RAM across a 1 GB boundary) |
 
+## Host stand-ins
+
+The tests run the real kernel and library sources against small
+stand-ins for what only a target has:
+
+- `include/arch_irq.h`, `include/sysreg.h`, `arch_stub.c`: the
+  architecture layer (interrupt state, the context-switch hooks, the
+  arm64 system registers as recorders).
+- `log_stub.c`: the log subsystem's `eas_log_emit()`.  The real one
+  brings a drain thread, the console and a shell command with it.
+
+`host_defconfig` seeds the Kconfig.  It turns the workqueue off:
+`eas_kernel_init()` would otherwise start the workqueue thread, which
+on the host never gets to run -- and so never blocks -- while the
+kernel tests assume the threads they create are the only ones the
+scheduler chooses between.
+
 ## Clean
 
 ```sh
