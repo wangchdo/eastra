@@ -13,8 +13,14 @@
  * gathers the sections level by level (priority ascending) between
  * per-level symbols, and the kernel walks them at the fixed points:
  *
- *  - @c EARLY:      eas_boot(), right after eas_board_init() -- the
- *                   console is up but no heap and no kernel objects.
+ *  - @c EARLY:      eas_boot(), right after eas_board_init() -- no
+ *                   heap and no kernel objects.  The generated DT
+ *                   bring-up owns the first two priorities:
+ *                   dt_init_early() (0) brings up the early driver
+ *                   instances, the console UART included, and
+ *                   dt_console_init() (1) selects the console and
+ *                   prints the boot banner -- so entries from prio 2
+ *                   on may printk.
  *  - @c PRE_SCHED:  after eas_kernel_init(), before the scheduler
  *                   starts -- kernel objects exist, threads may be
  *                   created but not run yet.

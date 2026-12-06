@@ -9,9 +9,10 @@
  *
  * Board hook called by eas_boot() (kernel/init.c) after the reset
  * handler has copied .data and cleared .bss.  Brings up the clock
- * tree, then the console path out of reset: peripheral clocks in
- * RCC, pin muxing on GPIOA, then the DT-generated USART instance
- * and the console stream.
+ * tree, then the console path out of reset as far as pins and
+ * clocks go: peripheral clocks in RCC, pin muxing.  The
+ * DT-generated USART instance and the console are brought up by the
+ * generated EARLY-level entries, as on every board.
  *
  * Clock tree (RM0090): the 8 MHz HSE crystal feeds the main PLL
  * (M = 8, N = 336, P = 2) for a 168 MHz HCLK; APB1 runs at 42 MHz
@@ -24,12 +25,8 @@
 #include "board.h"
 
 #include <generated/dt_devices.h>
-#include <eas/console.h>
 #include <eas/drivers/gpio.h>
 #include <eas/drivers/pinctrl.h>
-#include <eas/drivers/uart.h>
-#include <eas/arch.h>
-#include <eas/sys/printk.h>
 #include <sys_io.h>
 
 /* ---- STM32F4 RCC / Flash (reset tree; see RM0090) ----------------- */
@@ -188,10 +185,8 @@ void eas_board_init(void)
 	 * per session. */
 	pinctrl_apply_all();
 
-	/* Pull up just the console UART for the boot banner (polled
-	 * output); the full DT early batch and the console subsystem
-	 * arrive as EARLY-level EAS_SYS_INIT entries (prio 0/10). */
-	DT_USART1_INIT();
-	uart_console_set(DT_CONSOLE);
-	printk("\n[eastra] stm32f407zg-explorer boot\n");
+	/* The DT instances (the console UART included) and the console
+	 * then come from the generated EARLY-level EAS_SYS_INIT entries
+	 * (dt_init_early at prio 0, the console and the boot banner at
+	 * prio 1), as on every board. */
 }

@@ -13,8 +13,9 @@
  * full 128 MHz (SysTick counts HCLK, so it must run before the
  * kernel arms the tick); the UARTE generates its own baud clock
  * and muxes its PSEL pins inside its (early) device init -- so
- * beyond that this board only sequences the DT instances and the
- * console on top of them.
+ * beyond the clocks this board brings nothing up by hand: the DT
+ * instances and the console come from the generated EARLY-level
+ * EAS_SYS_INIT entries, as on every board.
  */
 
 #include <stdbool.h>
@@ -23,10 +24,6 @@
 #include <eas/config.h>
 #include "board.h"
 
-#include <generated/dt_devices.h>
-#include <eas/console.h>
-#include <eas/drivers/uart.h>
-#include <eas/sys/printk.h>
 #include <sys_io.h>
 
 /* ---- nRF5340 clock / regulator bring-up ------------------------- */
@@ -283,10 +280,8 @@ void eas_board_init(void)
 
 	clock_init();
 
-	/* Pull up just the console UART for the boot banner (polled
-	 * output); the full DT early batch and the console subsystem
-	 * arrive as EARLY-level EAS_SYS_INIT entries (prio 0/10). */
-	DT_ALIAS_SERIAL0_INIT();
-	uart_console_set(DT_CONSOLE);
-	printk("\n[eastra] nrf5340dk boot (armv8-m, 128 MHz)\n");
+	/* The DT instances (the console UART included) and the console
+	 * then come from the generated EARLY-level EAS_SYS_INIT entries
+	 * (dt_init_early at prio 0, the console and the boot banner at
+	 * prio 1), as on every board. */
 }

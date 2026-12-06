@@ -34,7 +34,10 @@
  * A board selects ARM64_MMU and calls arm64_mmu_init() from
  * eas_board_init(), after whatever it has to do before RAM becomes
  * cacheable -- an exchange over the VideoCore firmware's mailbox on the
- * BCM2711, since the firmware is not part of the ARM's caches.
+ * BCM2711, since the firmware is not part of the ARM's caches.  No
+ * console exists that early, so what was mapped is reported by an
+ * EARLY-level entry of this file (mmu_report()), once the console is
+ * up.
  */
 
 #include <stdint.h>
@@ -43,6 +46,7 @@
 
 #ifdef CONFIG_ARM64_MMU
 
+#include <eas/init.h>
 #include <eas/sys/printk.h>
 
 #include "mmu.h"
@@ -100,6 +104,12 @@ _Static_assert(CONFIG_RAM_SIZE > 0 && RAM_END <= (uint64_t)L1_SLOTS * GB,
 #define TCR_VALUE                                                                                 \
 	(TCR_T0SZ(25) | TCR_IRGN0_WB | TCR_ORGN0_WB | TCR_SH0_ISH | TCR_T1SZ(25) | TCR_IRGN1_WB | \
 	 TCR_ORGN1_WB | TCR_SH1_ISH | TCR_TG1_4K | TCR_IPS_40BIT)
+
+/* SCTLR_EL1 bits enable() touches. */
+#define SCTLR_A (1ULL << 1)  /* A: set means Normal memory must be aligned */
+#define SCTLR_M (1ULL << 0)  /* M: the MMU is on */
+#define SCTLR_C (1ULL << 2)  /* C: data caches on */
+#define SCTLR_I (1ULL << 12) /* I: instruction caches on */
 
 /* A block descriptor for the page starting at @p pa: @p pa carries no
  * attribute bits of its own, so they are ORed in on top of it. */
@@ -160,9 +170,12 @@ static void enable(void)
 	ARM64_DSB_NSH();
 	ARM64_ISB();
 
+	/* SCTLR_EL1: clear A (Normal memory may be accessed unaligned),
+	 * then M, C and I -- the MMU, the data caches, the instruction
+	 * caches. */
 	sctlr = SYSREG_READ(sctlr_el1);
-	sctlr &= ~(1ULL << 1); /* A: Normal memory may be accessed unaligned */
-	sctlr |= (1ULL << 0) | (1ULL << 2) | (1ULL << 12); /* M, C, I */
+	sctlr &= ~SCTLR_A;
+	sctlr |= SCTLR_M | SCTLR_C | SCTLR_I;
 	SYSREG_WRITE(sctlr_el1, sctlr);
 	ARM64_ISB();
 }
@@ -171,8 +184,23 @@ void arm64_mmu_init(void)
 {
 	build_tables();
 	enable();
-	printk("arm64: MMU on, caches on: RAM 0x%x-0x%x write-back, the rest device\n",
-	       (unsigned)RAM_BASE, (unsigned)RAM_END);
 }
+
+/** EARLY, prio 2: what arm64_mmu_init() mapped, read back from the
+ *  register that decides (SCTLR_EL1: M for the MMU, C and I for the
+ *  caches).  It runs in the same object as arm64_mmu_init(), which
+ *  the board's call pulls into the image, so the entry is linked
+ *  whenever the MMU code is. */
+static int mmu_report(void)
+{
+	uint64_t sctlr = SYSREG_READ(sctlr_el1);
+
+	printk("arm64: MMU %s, caches %s: RAM 0x%x-0x%x write-back, the rest device\n",
+	       (sctlr & SCTLR_M) ? "on" : "OFF",
+	       (sctlr & (SCTLR_C | SCTLR_I)) == (SCTLR_C | SCTLR_I) ? "on" : "OFF",
+	       (unsigned)RAM_BASE, (unsigned)RAM_END);
+	return 0;
+}
+EAS_SYS_INIT(mmu_report, EARLY, 2);
 
 #endif /* CONFIG_ARM64_MMU */

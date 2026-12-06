@@ -51,8 +51,8 @@ code survives swapping a device for another compatible:
   DT_UART0_INIT()             call init on that instance
   DT_ALIAS_SERIAL0_INIT()     same, by /aliases name
 
-  dt_init_early()             generated functions (dt_init.c in the
-  dt_init_late()              eas_dt library, declared in
+  dt_init_early()             generated functions (dt_init.c, in
+  dt_init_late()              a library of its own, declared in
                               dt_devices.h) bringing up the
                               instances of their PHASE, in
                               dependency order: each phandle
@@ -77,16 +77,24 @@ code survives swapping a device for another compatible:
 
                               The phases are the template's choice
                               ({% set init = "early" %} or "late")
-                              and the CALL TIMING is the board's:
-                              dt_init_early() from eas_board_init()
-                              (no kernel services -- drivers must
-                              not sleep), dt_init_late() from thread
-                              context once the board's prerequisites
-                              are up (drivers may sleep).  Both
-                              functions are emitted whenever any
-                              auto-init instance exists, so board
-                              call sites stay valid as drivers move
-                              between phases.
+                              and both functions register themselves:
+                              dt_init_early() as an EARLY-level
+                              EAS_SYS_INIT entry (prio 0, right after
+                              eas_board_init() -- no kernel services,
+                              drivers must not sleep),
+                              dt_init_late() as a SYSTEM-level one
+                              (thread context, prio 50 -- drivers may
+                              sleep).  No board calls either.
+
+  dt_console_init()           also in dt_init.c, when the board's
+                              /chosen stdout-path names an instance:
+                              an EARLY-level entry (prio 1, right
+                              after dt_init_early()) that selects that
+                              device for printk through
+                              uart_console_set(DT_CONSOLE) and prints
+                              the boot banner with DT_MODEL.  Boards
+                              do neither themselves: the console UART
+                              is brought up once, by dt_init_early().
 
   "manual"                    per-instance DT_*_INIT() macros only:
                               the board sequences the bring-up
@@ -99,9 +107,8 @@ GIC, the PLIC) renders a struct device whose init is the controller
 driver's bring-up (drivers/intc), so dt_init_early() has the
 controller ready before the first device connects its line.
 
-Board code (system.c / main.c) picks per-instance macros when it
-needs its own ordering, dt_init_early()/dt_init_late() for the
-common case.
+Board code (main.c) picks per-instance macros when it needs its own
+ordering, dt_init_early()/dt_init_late() for the common case.
 
 Contributions: a template may declare {% set contributes = "eth"
 %}, aggregating its instances (across templates) into a class
@@ -948,12 +955,32 @@ def main():
                         what_init,
                     )
 
-    if init_insts:
+    # The console: /chosen stdout-path names an alias.  When an
+    # instance carries that alias, dt_init.c gets a console entry
+    # (EARLY prio 1) that selects the instance for printk -- decided
+    # here, before dt_init.c is written.
+    stdout_alias = chosen_stdout_alias(root)
+    console = None  # (macro value, comment) of the stdout-path instance
+    if stdout_alias is not None:
+        for stem, prefix, out_name, init, declares, ctx_nodes in instances:
+            for ctx in ctx_nodes:
+                if ctx["alias"] == stdout_alias:
+                    console = (
+                        f"(&{prefix}_{ctx['unit']})",
+                        f"chosen stdout-path: {out_name}: {ctx['name']}",
+                    )
+
+    # The board's name, as the root "model" property spells it.
+    model_prop = root.props.get("model")
+    model = model_prop.str if model_prop is not None else None
+    has_console = console is not None
+
+    if init_insts or has_console:
         # The common-case bring-up path is a real function per
         # phase, not a macro: board code gets a usable return value
         # (a plain comma-expression macro kept only the last
         # instance's errno).  Both live in one generated source
-        # compiled into the eas_dt library and invoke each
+        # compiled into a separate library and invoke each
         # instance's own DT_*_INIT() macro where one exists (raw
         # call for label-less, alias-less nodes).  Within a phase
         # the instances run in dependency order; every instance
@@ -961,9 +988,9 @@ def main():
         # the rest of the phase -- and the return value is the
         # first nonzero init errno (the root cause, since
         # dependencies init first).  Both functions are emitted
-        # whenever any auto-init instance exists, so board call
-        # sites stay valid as drivers move between phases; an
-        # empty phase is a plain "return 0".
+        # whenever the file is, so board call sites stay valid as
+        # drivers move between phases; an empty phase is a plain
+        # "return 0".
         late_ids = {i["node_id"] for i in init_insts if i["phase"] == "late"}
         for i in init_insts:
             if i["phase"] != "early":
@@ -1000,64 +1027,94 @@ def main():
         early_body, early_ordered = phase_fn("early")
         late_body, late_ordered = phase_fn("late")
         out_path = os.path.join(out_dir, "dt_init.c")
+        lines = [
+            "/* Generated by gen_dt.py -- do not edit.  The DT-driven part",
+            " * of the boot flow, as EARLY-level EAS_SYS_INIT entries:",
+            " *",
+            " * prio 0  dt_init_early(): every early-phase instance, in",
+            " *         dependency order -- interrupt controllers first,",
+            " *         then what takes their lines or names a provider,",
+            " *         then the rest.  Runs right after eas_board_init(),",
+            " *         before the kernel exists: no sleeping, no kernel",
+            " *         services.  Every instance runs even when one",
+            " *         fails; the return value is the first nonzero init",
+            " *         errno (0 = all succeeded).  The console UART is",
+            " *         brought up here like any other instance -- once.",
+            " * prio 1  dt_console_init(): the console UART the phase above",
+            " *         programmed (the /chosen stdout-path device) is",
+            " *         selected for printk and the trap reporter, and the",
+            " *         boot banner names the board.",
+            " *",
+            " * dt_init_late() is a SYSTEM-level entry (thread context, prio",
+            " * 50): its drivers may sleep and wait for settle times.",
+            " */",
+            "#include <eas/device.h>",
+            "#include <eas/init.h>",
+        ]
+        if has_console:
+            lines += [
+                "#include <eas/drivers/uart.h>",
+                "#include <eas/sys/printk.h>",
+            ]
+        lines += [
+            "#include <generated/dt_devices.h>",
+            "",
+            "int dt_init_early(void)",
+            "{",
+            *early_body,
+            "}",
+            "",
+            "int dt_init_late(void)",
+            "{",
+            *late_body,
+            "}",
+            "",
+            "/* Early-phase auto-start (prio 0): the first EARLY entry,",
+            " * right after eas_board_init() -- no kernel services. */",
+            "EAS_SYS_INIT(dt_init_early, EARLY, 0);",
+            "",
+        ]
+        if has_console:
+            # The banner carries the board's DT model when it has one.
+            if model is not None:
+                banner = '"\\n[eastra] " DT_MODEL " boot\\n"'
+            else:
+                banner = '"\\n[eastra] boot\\n"'
+            lines += [
+                "/* The console, once the early batch has programmed the",
+                " * stdout-path device: polled output from here on (the",
+                " * interrupt-driven console stream is console_init, prio",
+                " * 10).  Prio 1, so it precedes every other EARLY entry",
+                " * that prints. */",
+                "static int dt_console_init(void)",
+                "{",
+                "\tuart_console_set(DT_CONSOLE);",
+                f"\tprintk({banner});",
+                "\treturn 0;",
+                "}",
+                "",
+                "EAS_SYS_INIT(dt_console_init, EARLY, 1);",
+                "",
+            ]
+        lines += [
+            "/* Late-phase auto-start: prio 50 sits between the net",
+            " * stack init (subsys/net, prio 30) and any board NIC",
+            " * facts (prio 40) on one side and the deployment",
+            " * config (subsys/net, prio 60) on the other.  The",
+            " * registration lives in this generated file because",
+            " * only DT builds have dt_init_late(); nothing",
+            " * references the entries, so cmake/dt.cmake force-links",
+            " * this object (its own WHOLE_ARCHIVE library). */",
+            "EAS_SYS_INIT(dt_init_late, SYSTEM, 50);",
+            "",
+        ]
         with open(out_path, "w") as f:
-            f.write("\n".join([
-                "/* Generated by gen_dt.py -- do not edit.  Bring-up",
-                " * drivers for the DT instances, split by phase; each",
-                " * phase runs its instances in dependency order (the",
-                " * phandle edges each template declared; providers",
-                " * before consumers).  All instances run even when one",
-                " * fails; each phase returns its first nonzero init",
-                " * errno (0 = all succeeded).",
-                " *",
-                " * dt_init_early(): registered as an EARLY-level",
-                " * EAS_SYS_INIT entry (prio 0, after eas_board_init --",
-                " * no kernel services; drivers must not sleep or",
-                " * block).  The board separately pulls up the console",
-                " * UART (DT_ALIAS_SERIAL0_INIT) for the boot banner",
-                " * inside eas_board_init; the re-init here re-writes",
-                " * the same registers before console_init (prio 10)",
-                " * enables the interrupt path.",
-                " * dt_init_late(): registered as a SYSTEM-level",
-                " * EAS_SYS_INIT entry (thread context, prio 50) --",
-                " * drivers may sleep and wait for settle times.",
-                " */",
-                "#include <eas/device.h>",
-                "#include <eas/init.h>",
-                "#include <generated/dt_devices.h>",
-                "",
-                "int dt_init_early(void)",
-                "{",
-                *early_body,
-                "}",
-                "",
-                "int dt_init_late(void)",
-                "{",
-                *late_body,
-                "}",
-                "",
-                "/* Early-phase auto-start (prio 0): the first EARLY entry,",
-                " * right after eas_board_init() -- no kernel services.",
-                " * The console UART re-init here is harmless: it",
-                " * re-writes the same registers, and the interrupt",
-                " * path comes later (console_init at prio 10). */",
-                "EAS_SYS_INIT(dt_init_early, EARLY, 0);",
-                "",
-                "/* Late-phase auto-start: prio 50 sits between the net",
-                " * stack init (subsys/net, prio 30) and any board NIC",
-                " * facts (prio 40) on one side and the deployment",
-                " * config (subsys/net, prio 60) on the other.  The",
-                " * registration lives in this generated file because",
-                " * only DT builds have dt_init_late(); nothing",
-                " * references the entry, so cmake/dt.cmake force-links",
-                " * this object (its own WHOLE_ARCHIVE library). */",
-                "EAS_SYS_INIT(dt_init_late, SYSTEM, 50);",
-                "",
-            ]))
+            f.write("\n".join(lines))
         extra_sources.append(out_path)
         decls.append(
             "/* Bring up the early-phase DT instances (dependencies\n"
-            " * first); call from eas_board_init().  Returns the first\n"
+            " * first).  Registered as an EARLY-level EAS_SYS_INIT entry\n"
+            " * (prio 0, right after eas_board_init()); returns the first\n"
             " * nonzero init errno (0 = all succeeded). */\n"
             "int dt_init_early(void);\n"
         )
@@ -1069,7 +1126,8 @@ def main():
             "int dt_init_late(void);\n"
         )
         print(f"gen_dt.py: {out_path} "
-              f"(early {len(early_ordered)}, late {len(late_ordered)})")
+              f"(early {len(early_ordered)}, late {len(late_ordered)}"
+              f"{', console' if has_console else ''})")
 
     # Contribution tables: instances aggregated across templates by
     # their 'contributes' class.  The "eth" class pairs every NIC
@@ -1124,17 +1182,17 @@ def main():
         n = sum(len(v) for v in contribs.values())
         print(f"gen_dt.py: {out_path} ({n} contributed instance(s))")
 
-    stdout_alias = chosen_stdout_alias(root)
-    if stdout_alias is not None:
-        for stem, prefix, out_name, init, declares, ctx_nodes in instances:
-            for ctx in ctx_nodes:
-                if ctx["alias"] == stdout_alias:
-                    emit(
-                        "DT_CONSOLE",
-                        f"(&{prefix}_{ctx['unit']})",
-                        f"chosen stdout-path: {out_name}: {ctx['name']}",
-                    )
-
+    # DT_CONSOLE points at the /chosen stdout-path instance (found
+    # above, before dt_init.c was written); DT_MODEL is the board's
+    # name, spelled by the root "model" property.
+    if console is not None:
+        emit("DT_CONSOLE", console[0], console[1])
+    if model is not None:
+        emit(
+            "DT_MODEL",
+            '"' + model.replace("\\", "\\\\").replace('"', '\\"') + '"',
+            "root model: the board's name, as the boot banner prints it",
+        )
     os.makedirs(out_inc, exist_ok=True)
     with open(os.path.join(out_inc, "dt_devices.h"), "w") as f:
         f.write("/* Generated by gen_dt.py -- do not edit. */\n")

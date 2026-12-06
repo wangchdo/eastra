@@ -9,8 +9,11 @@
  *
  * Board hook called by eas_boot() (kernel/init.c) after the reset
  * handler has copied .data and cleared .bss.  Brings the console
- * path out of reset: peripheral clocks in RCC, pin muxing on GPIOA,
- * then the DT-generated USART instances and the console stream.
+ * path out of reset as far as pins and clocks go: peripheral
+ * clocks in RCC, pin muxing on GPIOA.  The DT-generated USART
+ * instances and the console are then brought up by the generated
+ * EARLY-level entries (dt_init_early at prio 0, the console and
+ * the boot banner at prio 1), as on every board.
  *
  * The kernel keeps the chip in its reset clock state (MSI 4 MHz
  * feeds HCLK/PCLK, which QEMU's RCC model mirrors), so no PLL
@@ -20,11 +23,6 @@
 #include <eas/config.h>
 #include "board.h"
 
-#include <generated/dt_devices.h>
-#include <eas/console.h>
-#include <eas/drivers/uart.h>
-#include <eas/arch.h>
-#include <eas/sys/printk.h>
 #include <sys_io.h>
 
 /* ---- STM32L4 RCC / GPIOA (reset tree; see RM0394) ---------------- */
@@ -84,9 +82,4 @@ static void board_console_pins_init(void)
 void eas_board_init(void)
 {
 	board_console_pins_init();
-
-	DT_USART1_INIT();
-	DT_USART2_INIT();
-	uart_console_set(DT_CONSOLE);
-	printk("\n[eastra] qemu_b-l475 boot\n");
 }

@@ -119,9 +119,11 @@ if(EAS_DTC_PROGRAM AND EXISTS ${EAS_BOARD_DTS} AND EAS_DT_TEMPLATES)
     add_custom_target(eas_dt_stamp
         DEPENDS ${EAS_DT_STAMP} ${EAS_DT_GENERATED_SOURCES} ${EAS_DT_HEADER})
 
-    # dt_init.c carries a EAS_SYS_INIT registration (the late DT
-    # phase as a SYSTEM-level entry, emitted by gen_dt.py): nothing
-    # references the entry, so that object must be force-linked.
+    # dt_init.c carries the EAS_SYS_INIT registrations gen_dt.py
+    # emits (the early DT phase and the console selection as
+    # EARLY-level entries, the late DT phase as a SYSTEM-level one):
+    # nothing references those entries, so that object must be
+    # force-linked.
     # Keep it OUT of eas_dt (whose members are pulled per reference)
     # and give it its own WHOLE_ARCHIVE library -- the eas_library
     # house rule for section-registered content.

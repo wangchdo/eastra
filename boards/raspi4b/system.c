@@ -14,18 +14,21 @@
  * to EL1 first (arch/arm64/head.S).  The peripherals are in
  * whatever state the firmware left them -- it does not route the
  * PL011 to the header pins -- so this hook muxes GPIO14/15 to the
- * PL011 itself, initializes the GIC, the console UART and the
- * interrupt-driven console stream, reports what the timer and the
- * GIC look like, checks the RAM the firmware granted against what
- * the image was linked for, and turns the MMU on (arch/arm64/mmu.c):
+ * PL011 itself, asks the firmware through its mailbox how much RAM
+ * the ARM was granted, and turns the MMU on (arch/arm64/mmu.c):
  * until then every access is to uncached, alignment-checked Device
  * memory -- which is what keeps the mailbox exchange honest -- and
- * afterwards RAM is cacheable, as the C library assumes.  The other
- * DT instances (I2C0, I2C1, SPI0, and the console UART again) come
- * up from the generated dt_init_early(), the first EARLY entry, as
- * on every board.  eas_boot() then initializes the kernel objects.
- * Interrupts are left disabled here; the first eret into the initial
- * thread enables them.
+ * afterwards RAM is cacheable, as the C library assumes.  What the
+ * hook cannot do is print: no console exists yet.  Everything else
+ * is DT-driven and the same on every board: the generated EARLY
+ * entries bring up the GIC and the PL011 (dt_init_early, prio 0),
+ * then select the console and print the boot banner (prio 1); the
+ * port reports the memory map it set up (prio 2), and this board's
+ * report of what it found -- the exception level, the timer, the
+ * GIC, the RAM grant -- follows as an EARLY entry of its own (prio
+ * 3).  eas_boot() then initializes the kernel objects.  Interrupts
+ * are left disabled here; the first eret into the initial thread
+ * enables them.
  */
 
 #include <eas/config.h>
@@ -33,10 +36,9 @@
 
 #include <generated/dt_devices.h>
 #include <eas/arch.h>
-#include <eas/console.h>
 #include <eas/drivers/gic_v2.h>
 #include <eas/drivers/gpio.h>
-#include <eas/drivers/uart.h>
+#include <eas/init.h>
 #include <eas/sys/printk.h>
 #include <mmu.h>
 #include <sys_io.h>
@@ -112,23 +114,38 @@ static int vc_mbox_prop(void)
 	return vc_mbox_buf[1] == 0x80000000u ? 0 : -1;
 }
 
-/** Ask the firmware how much RAM the ARM was granted, and say so
- *  when that is less than the image was linked for. */
-static void board_firmware_mem(void)
-{
-	uint64_t base, size, granted, linked;
+/** The firmware's answer, kept for board_report(): the base of the
+ *  ARM's RAM and its size, and whether the mailbox answered at all. */
+static int vc_grant_answered;
+static uint32_t vc_grant_base;
+static uint32_t vc_grant_size;
 
-	if (vc_mbox_prop() != 0) {
+/** Ask the firmware how much RAM the ARM was granted.  Runs in
+ *  eas_board_init(), where no console exists yet, so it only keeps
+ *  the answer; board_report() has it checked against what the image
+ *  was linked for once there is a console to say so on. */
+static void board_firmware_query(void)
+{
+	vc_grant_answered = vc_mbox_prop() == 0;
+	vc_grant_base = vc_mbox_buf[5];
+	vc_grant_size = vc_mbox_buf[6];
+}
+
+/** Say what board_firmware_query() was told, and warn when the grant
+ *  and the image's link size disagree. */
+static void board_firmware_report(void)
+{
+	uint64_t granted, linked;
+
+	if (!vc_grant_answered) {
 		printk("[eastra] raspi4b: VideoCore mailbox gave no answer (RAM size "
 		       "unverified)\n");
 		return;
 	}
-	base = vc_mbox_buf[5];
-	size = vc_mbox_buf[6];
-	granted = base + size;
+	granted = (uint64_t)vc_grant_base + vc_grant_size;
 	linked = (uint64_t)CONFIG_RAM_BASE + CONFIG_RAM_SIZE;
 	printk("[eastra] raspi4b: firmware grants %u MB of ARM memory at 0x%x\n",
-	       (unsigned)(size >> 20), (unsigned)base);
+	       (unsigned)(vc_grant_size >> 20), (unsigned)vc_grant_base);
 
 	if (granted < linked) {
 		/* The kernel heap ends at the linked size: past the grant
@@ -160,26 +177,31 @@ void eas_board_init(void)
 {
 	board_uart_pins_init();
 
-	DT_GIC_INIT();
-
-	DT_ALIAS_SERIAL0_INIT();
-	uart_console_set(DT_CONSOLE);
-	printk("\n[eastra] raspi4b boot\n");
-
-	/* What the kernel is running on, one line each.  The GIC
-	 * instance came up before the console existed, so its
-	 * read-back is asked for here; the exception level tells
-	 * whether the EL2 -> EL1 drop
-	 * landed, and the generic timer's frequency is the number the
-	 * tick is derived from (54 MHz on this SoC). */
-	printk("[eastra] raspi4b: EL%u, generic timer %u Hz\n", (unsigned)ARM64_CURRENTEL_GET(),
-	       (unsigned)SYSREG_READ(cntfrq_el0));
-	gic_report();
-
-	board_firmware_mem();
+	/* Silent by necessity -- there is no console yet -- so the
+	 * answer is kept for board_report(). */
+	board_firmware_query();
 
 	/* Last: RAM becomes cacheable from here on, and the VideoCore
 	 * firmware is not part of the ARM's caches -- the mailbox
 	 * exchange above had to happen before this. */
 	arm64_mmu_init();
 }
+
+/** EARLY, prio 3: the DT entries (dt_init_early at prio 0 for the GIC
+ *  and the PL011, dt_console_init at prio 1 for the console and the
+ *  banner) and the port's own report (prio 2) have run. */
+static int board_report(void)
+{
+	/* What the kernel is running on, one line each: the exception
+	 * level tells whether the EL2 -> EL1 drop landed, and the
+	 * generic timer's frequency is the number the tick is derived
+	 * from (54 MHz on this SoC).  The GIC was brought up before the
+	 * console existed, so its read-back is asked for here. */
+	printk("[eastra] raspi4b: EL%u, generic timer %u Hz\n", (unsigned)ARM64_CURRENTEL_GET(),
+	       (unsigned)SYSREG_READ(cntfrq_el0));
+	gic_report();
+
+	board_firmware_report();
+	return 0;
+}
+EAS_SYS_INIT(board_report, EARLY, 3);
