@@ -1,0 +1,48 @@
+/*
+ * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+ */
+
+/*
+ * QEMU "virt" machine (riscv32 and riscv64) skeleton: the
+ * peripherals this port has drivers for, at the addresses
+ * -machine virt gives them.  Board files include this and enable
+ * what they wire up:
+ *
+ *     #include <qemu_virt_riscv/qemu_virt_riscv.dtsi>
+ *
+ *     &uart0 { status = "okay"; };
+ *
+ * Everything here is disabled; what a board routes where, and every
+ * device it adds on the command line (the riscv64 board's e1000),
+ * are board facts and stay in board.dts.
+ *
+ * Interrupt numbers are PLIC source ids; the PLIC's reg is its
+ * register block and riscv,ndev its number of sources.
+ */
+/ {
+	plic: interrupt-controller@c000000 {
+		compatible = "riscv,plic0";
+		#interrupt-cells = <1>;
+		interrupt-controller;
+		reg = <0x0c000000 0x04000000>;
+		riscv,ndev = <53>;
+	};
+
+	soc {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "simple-bus";
+		ranges;
+		interrupt-parent = <&plic>;
+
+		/* 16550 UART: the first -serial of the QEMU command line. */
+		uart0: uart@10000000 {
+			compatible = "ns16550a";
+			reg = <0x10000000 0x100>;
+			interrupts = <10>;
+			clock-frequency = <3686400>;
+			current-speed = <38400>;
+			status = "disabled";
+		};
+	};
+};

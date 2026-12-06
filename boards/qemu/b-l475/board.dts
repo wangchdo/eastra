@@ -2,17 +2,14 @@
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
  */
 
-/*
- * QEMU b-l475e-iot01a (STM32L4x5, Cortex-M4): peripherals actually
- * instantiated by QEMU's machine model.  Node/property names follow
- * the Devicetree Specification and Linux conventions.
- *
- * The STM32L4x5 model implements RCC, GPIO A-H, USART1-3, UART4/5,
- * LPUART1, EXTI and SYSCFG; SPI/I2C/timers are placeholders.  NVIC
- * interrupt numbers are 0-based external lines (vector - 16).
- */
-
 /dts-v1/;
+
+/* QEMU b-l475e-iot01a (STM32L4x5, Cortex-M4): peripherals actually
+ * instantiated by QEMU's machine model, taken from the SoC skeleton.
+ * Node/property names follow the Devicetree Specification and Linux
+ * conventions. */
+
+#include <stm32l4x5/stm32l4x5.dtsi>
 
 / {
     model = "QEMU b-l475e-iot01a";
@@ -27,29 +24,12 @@
     aliases {
         serial0 = &usart1;
     };
+};
 
-    soc {
-        #address-cells = <1>;
-        #size-cells = <1>;
-        compatible = "simple-bus";
-        ranges;
+&usart1 {
+    status = "okay";
+};
 
-        usart1: usart@40013800 {
-            compatible = "st,stm32-usart";
-            reg = <0x40013800 0x400>;
-            interrupts = <37>;
-            clock-frequency = <4000000>;
-            current-speed = <115200>;
-            status = "okay";
-        };
-
-        usart2: usart@40004400 {
-            compatible = "st,stm32-usart";
-            reg = <0x40004400 0x400>;
-            interrupts = <38>;
-            clock-frequency = <4000000>;
-            current-speed = <115200>;
-            status = "okay";
-        };
-    };
+&usart2 {
+    status = "okay";
 };

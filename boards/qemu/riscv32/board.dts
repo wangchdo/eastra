@@ -4,12 +4,13 @@
 
 /dts-v1/;
 
-/* QEMU virt (riscv32): peripherals actually instantiated by the
- * board's qemu launch target (-machine virt).
- *
- * Node/property names follow the Devicetree Specification and Linux
- * conventions so the same source also documents the hardware.
- */
+/* QEMU virt (riscv32): the board is the stock -machine virt, with
+ * the SoC peripherals (PLIC, 16550 UART) described by the SoC
+ * skeleton.  Node/property names follow the Devicetree
+ * Specification and Linux conventions so the same source also
+ * documents the hardware. */
+
+#include <qemu_virt_riscv/qemu_virt_riscv.dtsi>
 
 / {
     model = "QEMU virt riscv32";
@@ -24,29 +25,9 @@
     aliases {
         serial0 = &uart0;
     };
+};
 
-    plic: interrupt-controller@c000000 {
-        compatible = "riscv,plic0";
-        #interrupt-cells = <1>;
-        interrupt-controller;
-        reg = <0x0c000000 0x04000000>;
-        riscv,ndev = <53>;
-    };
-
-    soc {
-        #address-cells = <1>;
-        #size-cells = <1>;
-        compatible = "simple-bus";
-        ranges;
-
-        uart0: uart@10000000 {
-            compatible = "ns16550a";
-            reg = <0x10000000 0x100>;
-            interrupt-parent = <&plic>;
-            interrupts = <10>;
-            clock-frequency = <3686400>;
-            current-speed = <38400>;
-            status = "okay";
-        };
-    };
+/* The first -serial of the QEMU command line: the console. */
+&uart0 {
+    status = "okay";
 };

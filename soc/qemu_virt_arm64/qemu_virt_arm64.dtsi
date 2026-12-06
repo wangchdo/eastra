@@ -1,0 +1,50 @@
+/*
+ * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+ */
+
+/*
+ * QEMU "virt" machine (aarch64) skeleton: the peripherals this port
+ * has drivers for, at the addresses -machine virt gives them.
+ * Board files include this and enable what they wire up:
+ *
+ *     #include <qemu_virt_arm64/qemu_virt_arm64.dtsi>
+ *
+ *     &uart0 { status = "okay"; };
+ *
+ * Everything here is disabled; what a board routes where, and every
+ * device it adds on the command line, are board facts and stay in
+ * board.dts.
+ *
+ * Interrupt numbers are GIC interrupt ids (SGI 0..15, PPI 16..31,
+ * SPI 32 and up): ARM's own binding spells an SPI as <type id
+ * flags>, but the generator consumes the bare id.
+ */
+/ {
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+		interrupt-parent = <&gic>;
+
+		/* GIC-400: the two reg entries are the distributor
+		 * (0x08000000) and the CPU interface (0x08010000). */
+		gic: interrupt-controller@8000000 {
+			compatible = "arm,gic-400";
+			reg = <0x0 0x08000000 0x0 0x10000>,
+			      <0x0 0x08010000 0x0 0x10000>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+		};
+
+		/* PL011: the first -serial of the QEMU command line. */
+		uart0: uart@9000000 {
+			compatible = "arm,pl011";
+			reg = <0x0 0x09000000 0x0 0x1000>;
+			interrupts = <33>;
+			clock-frequency = <24000000>;
+			current-speed = <115200>;
+			status = "disabled";
+		};
+	};
+};

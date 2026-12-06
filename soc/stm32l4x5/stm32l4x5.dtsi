@@ -1,0 +1,44 @@
+/*
+ * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+ */
+
+/*
+ * ST STM32L4x5 skeleton, as QEMU's stm32l4x5 model instantiates it:
+ * RCC, GPIO A-H, USART1-3, UART4/5, LPUART1, EXTI and SYSCFG (SPI,
+ * I2C and timers are placeholders in the model).  Board files
+ * include this and enable what they wire up:
+ *
+ *     #include <stm32l4x5/stm32l4x5.dtsi>
+ *
+ *     &usart1 { status = "okay"; };
+ *
+ * Interrupt numbers are NVIC lines: 0-based external lines (vector
+ * number - 16).  The NVIC needs no bring-up, so it has no node
+ * here.
+ */
+/ {
+	soc {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "simple-bus";
+		ranges;
+
+		usart1: usart@40013800 {
+			compatible = "st,stm32-usart";
+			reg = <0x40013800 0x400>;
+			interrupts = <37>;
+			clock-frequency = <4000000>;
+			current-speed = <115200>;
+			status = "disabled";
+		};
+
+		usart2: usart@40004400 {
+			compatible = "st,stm32-usart";
+			reg = <0x40004400 0x400>;
+			interrupts = <38>;
+			clock-frequency = <4000000>;
+			current-speed = <115200>;
+			status = "disabled";
+		};
+	};
+};
