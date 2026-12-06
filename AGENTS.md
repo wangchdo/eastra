@@ -101,8 +101,13 @@ non-driver init into the boot sequence via a linker section; prio
 is a decimal literal 0-999 (no leading zeros -- it is stringified
 into the section name for SORT).  Levels and their fixed points:
 
-- EARLY: eas_boot(), right after eas_board_init() -- console up, no
-  heap, no kernel objects.
+- EARLY: eas_boot(), right after eas_board_init() -- no heap, no
+  kernel objects.  The generated entries own the first two
+  priorities: dt_init_early (0: the early DT instances, interrupt
+  controllers first, the console UART included) and dt_console_init
+  (1: console selection + the boot banner from the DT model), so
+  printk works from prio 2 on and boards bring up neither the
+  controller nor the console themselves.
 - PRE_SCHED: after eas_kernel_init(), scheduler not running.
 - SYSTEM: main thread once the console and scheduler are up; the
   logging drain thread (5) and the shell (10) self-register here,
@@ -114,6 +119,9 @@ into the section name for SORT).  Levels and their fixed points:
 
 Drivers do NOT use EAS_SYS_INIT: DT instances keep the generated
 dt_init_early()/dt_init_late() bring-up (phandle dependency order).
+Interrupt controllers are DT instances too (drivers/intc: the GIC-400
+and the PLIC); only the Cortex-M NVIC, which needs no bring-up, has
+no node.
 
 `int main(void)` (include/eas/app.h) is THE application entry: the
 board's main thread calls it after the shell, networking and APP

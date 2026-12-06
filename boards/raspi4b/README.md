@@ -38,12 +38,16 @@ is the whole observation surface.
    steps EL2 -> EL1 (rewriting the EL2 trap and interrupt-routing
    registers on the way) and runs the normal eastra boot.  The board
    hook (`system.c`) muxes GPIO14/15 to the PL011 -- the firmware
-   does not; that is the operating system's job -- brings up the
-   GIC and the console, prints what it found, asks the firmware over
-   its mailbox how much RAM it granted (`GET_ARM_MEMORY`), and turns
-   the MMU and caches on.  The other DT instances (I2C0, I2C1, SPI0)
-   then come up from the generated `dt_init_early()`, as on every
-   board.
+   does not; that is the operating system's job -- asks the firmware
+   over its mailbox how much RAM it granted (`GET_ARM_MEMORY`), and
+   turns the MMU and caches on; it cannot print yet.  What follows
+   is DT-driven and the same on every board: the generated EARLY
+   entries bring up the GIC and the PL011 (`dt_init_early()`), select
+   the console and print the boot banner, the port reports the
+   memory map, and the board's own EARLY entry prints what it found
+   (the exception level, the timer, the GIC, the RAM grant).  The
+   other DT instances (I2C0, I2C1, SPI0) come from the same
+   `dt_init_early()`.
 
 ## Build
 
@@ -61,6 +65,21 @@ what the firmware loads at 0x80000).  Without `--app`,
 `python build.py raspi4b` builds the platform checkout alone, with
 the board's default `main()`, into `build/raspi4b/`; `--module` rides
 samples on top, as on any board.
+
+Before the card: QEMU 11 models the Pi 4B (`-machine raspi4b`: a
+BCM2711 with a GIC-400, the firmware mailbox, the PL011 and the GPIO
+bank, at the addresses `bcm2711.dtsi` names), so the same `eastra.elf`
+boots there, with no firmware and no card involved:
+
+    qemu-system-aarch64 -machine raspi4b -m 2G -smp 4 \
+        -kernel build/hello/eastra.elf -nographic
+
+(2 GB and four cores are that machine's minimums.)  Three numbers
+differ from the chip, and the boot report shows each: the generic
+timer counts at 62.5 MHz (54 MHz on hardware), the GIC model has 224
+lines (256), and the mailbox model grants 960 MB (947 with
+`gpu_mem=76`).  `test_kernel` passes there; what it cannot stand in
+for is the firmware's hand-over and the real controller.
 
 The tick runs on the **virtual timer** (`SOC_BCM2711` selects
 `ARM64_TIMER_VIRT`, GIC PPI 27): on a non-secure EL1 kernel that is
@@ -168,11 +187,11 @@ unconnected**; the Pi is powered from its own USB-C supply.
 Power on with the card in (and no USB disk).  In order:
 
     (start4.elf log: a few lines, ending in "Kernel relocated to 0x80000")
-    [eastra] raspi4b boot
-    [eastra] raspi4b: EL1, generic timer 54000000 Hz
-    gic: 256 interrupts, timer PPI 27 priority 0x10
-    [eastra] raspi4b: firmware grants 947 MB of ARM memory at 0x0
+    [eastra] Raspberry Pi 4 Model B boot
     arm64: MMU on, caches on: RAM 0x80000-0x3b300000 write-back, the rest device
+    [eastra] raspi4b: EL1, generic timer 54000000 Hz
+    gic: 256 interrupts
+    [eastra] raspi4b: firmware grants 947 MB of ARM memory at 0x0
 
     [eastra] main_entry... (raspi4b)
 
@@ -190,12 +209,11 @@ Power on with the card in (and no USB disk).  In order:
 | bootloader log: `start4cd.elf not found` ... `Firmware not found`, `ERROR: 4` | `gpu_mem=16` makes the bootloader demand the cut-down firmware | keep `gpu_mem=76` as the shipped `config.txt` does, or carry `start4cd.elf` + `fixup4cd.dat` too |
 | ACT LED: 7 quick flashes | the firmware misses `kernel8.img` | files on the card; `arm_64bit=1`? |
 | no LED activity at all | the card does not boot | card unreadable by the Pi, no FAT partition, or a USB disk picked first |
-| start4.elf log, then silence | the image never runs, or prints nothing | EL2 drop (`head.S`), PL011 clock/baud (48 MHz -> IBRD 26, FBRD 3), GPIO14/15 mux, wiring (TX/RX crossed? GND?) |
-| `raspi4b boot`, then nothing | the firmware mailbox exchange hung | its waits are bounded, so look again at `board_firmware_mem()` |
-| `MMU on` line, then no `main_entry` | a driver hung in the generated `dt_init_early()` (EARLY prio 0: I2C0, I2C1, UART0, SPI0) | the BCM2711 I2C / SPI init paths |
-| stops after the `firmware grants` line, no `MMU on` line | the MMU turn-on faulted: a wrong table faults the very next instruction fetch, silently | the descriptors, TCR/MAIR and the enable order in `arch/arm64/mmu.c` |
+| start4.elf log, then silence | the image never runs, or what it prints never shows: the console only comes up inside the generated EARLY phase, so a hang or a fault before that is silent -- the pin mux, the mailbox exchange or the MMU turn-on in `eas_board_init()`, or an instance's init in `dt_init_early()` (EARLY prio 0: GIC, I2C0, I2C1, SPI0, UART0) | EL2 drop (`head.S`), PL011 clock/baud (48 MHz -> IBRD 26, FBRD 3), GPIO14/15 mux, wiring (TX/RX crossed? GND?); the BCM2711 I2C / SPI init paths; the MMU's descriptors, TCR/MAIR and enable order in `arch/arm64/mmu.c` (a wrong table faults the very next instruction fetch) |
+| `Raspberry Pi 4 Model B boot`, then no `main_entry` | something after the console hung: an EARLY entry of prio 2-3 (`mmu_report`, `board_report`) or `eas_boot()`'s kernel init | which line is missing says which; `kernel/init.c` |
+| `raspi4b: VideoCore mailbox gave no answer` | the mailbox exchange timed out | its waits are bounded, so the boot goes on with the RAM size unverified: the property-channel exchange in `system.c` |
 | `generic timer counter is not running` | the counter is halted | the counter's own enable (CNTCR); a board-hook job |
-| `[hello]` banner, no beats | **console works, tick does not**: the first one-second sleep never returns | CNTHCTL access at EL1 (`head.S`), the GIC enable of PPI 27 |
+| `[hello]` banner, no beats | **console works, tick does not**: the first one-second sleep never returns | CNTHCTL access at EL1 (`head.S`), the timer PPI 27's connect in `arch_timer_init()` (`arch/arm64/timer.c`) |
 | fewer beats than the three configured | the tick fired once and did not re-arm | `arch_timer_rearm()` |
 | all three beats, but the rate line is far from 1000 ticks per beat | the tick runs at the wrong rate | CNTFRQ as the board hook prints it, `arch_timer_init()` |
 | the beats and the `$ ` prompt, but no reply to `help` | RX path: pin mux, adapter TX, stale FIFO | wiring, `uart_pl011` RX |

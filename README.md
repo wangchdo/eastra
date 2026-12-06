@@ -52,7 +52,7 @@ potentiometer/CPU-load gauges, weather over HTTP.*
 
 | Directory   | Contents                                                       |
 | ----------- | -------------------------------------------------------------- |
-| `arch/`     | Architecture ports: `riscv` (M-mode, CLINT/PLIC), `arm` (Cortex-M: SysTick/NVIC/PendSV), `arm64` (EL1, GIC) |
+| `arch/`     | Architecture ports: `riscv` (M-mode, CLINT), `arm` (Cortex-M: SysTick/NVIC/PendSV), `arm64` (EL1) |
 | `kernel/`   | Scheduler, threads, IPC, tick timers, workqueue, heap, IRQ dispatch |
 | `drivers/`  | Driver framework + drivers (see below)                          |
 | `subsys/`   | Console, shell, logging, network stack, audio, filesystem, SD, input bus, IPC/RPMsg, Bluetooth, LVGL |
@@ -99,9 +99,9 @@ lock/restore, timer tick, CPU idle.  Three ports are in tree:
 
 | Arch     | Core machinery                                             |
 | -------- | ---------------------------------------------------------- |
-| `riscv`  | M-mode trap vector, CLINT timer, PLIC interrupts (RV32/RV64) |
+| `riscv`  | M-mode trap vector, CLINT timer (RV32/RV64)                  |
 | `arm`    | Cortex-M3/4/7/33 (Armv7-M / Armv8-M Mainline): vector table, PendSV switch, SysTick, NVIC; dual IRQ masking (PRIMASK vs BASEPRI) |
-| `arm64`  | ARMv8-A EL1 exceptions, GICv2 (GIC-400) interrupts, generic timer |
+| `arm64`  | ARMv8-A EL1 exceptions, generic timer                          |
 
 Boards (each with defconfig + `board.dts` + clock bring-up):
 
@@ -155,6 +155,7 @@ Driver instances come up through the generated `dt_init_early()` /
 
 | Class      | Drivers                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------- |
+| Interrupt controllers | `gic_v2` (ARM GIC-400, GICv2), `plic_sifive` (RISC-V PLIC); DT instances like any other device |
 | Serial     | `uart_16550` (ns16550), `uart_pl011` (ARM), `uart_stm32` (IRQ-driven), `uart_nrfx` (UARTE EasyDMA) |
 | GPIO       | `gpio_stm32` (AF mux + claim check), `gpio_nrfx`; `pinctrl_stm32` backend                    |
 | I2C        | `i2c_stm32` (polled HW master), `i2c_soft_stm32` (bit-bang)                                   |
@@ -327,7 +328,7 @@ cmake --build build/qemu_riscv64 --target qemu
 You should see the boot banner and a shell prompt:
 
 ```
-[eastra] qemu_riscv64 boot
+[eastra] QEMU virt riscv64 boot
 
 [eastra] main_entry...
 $
