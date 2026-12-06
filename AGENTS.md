@@ -141,6 +141,11 @@ WHOLE_ARCHIVE too (nothing references the entry objects).
     `--diff <rev>` / `--diff A..B` check a commit or range).
   - `python scripts/check_style.py` (whole tree) must report all
     files clean before a release or a push.
+  - C/C++ file header: `/*`, ` * Copyright (c) <year> <owner>`,
+    ` * SPDX-License-Identifier: Apache-2.0`, ` */` -- one space
+    before every ` *`, as clang-format keeps it.  The older two-space
+    spelling (`  * SPDX-...`) is what the checker rejects; do not
+    copy it from an old file.
 - Target builds and host unit tests: **do not run them yourself.**  After
   committing, remind the user to run:
   - `cmake -B build/qemu_riscv64 -DBOARD=qemu/riscv64 && cmake --build build/qemu_riscv64`

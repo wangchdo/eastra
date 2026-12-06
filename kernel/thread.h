@@ -7,8 +7,9 @@
  * @file
  * @brief Kernel init internal interface (kernel-private)
  *
- * Deprecated forwarding shim: the eas_kernel_init() / eas_kernel_start()
- * declarations have moved to the public header <eas/kernel.h>.
+ * Deprecated forwarding shim: it only includes the public header
+ * <eas/kernel.h>, which declares eas_kernel_start().  eas_kernel_init()
+ * stayed kernel-private and is declared in init.h.
  * Existing kernel-private callers may still include this file; new
  * code (boards, tests, applications) should include <eas/kernel.h>
  * directly.  Scheduler internals (ready queue, pick_next) live in
