@@ -14,6 +14,7 @@ eas_library(eas_kernel
         event.c
         timer.c
         msgq.c
+        fatal.c
 )
 # EAS_TARGET enables the target-only boot code in init.c (eas_boot,
 # which references board hooks and linker-provided heap bounds that do

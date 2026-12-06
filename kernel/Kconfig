@@ -50,6 +50,31 @@ config ISR_STACK_SIZE
 	  Size of the boot stack carved out by the linker script. Traps
 	  run on this stack.
 
+config STACK_GUARD
+	bool "Detect thread stack overflow"
+	default y
+	help
+	  Every thread stack gets a guard zone at its low end, painted
+	  with a fixed pattern when the thread is created.  A stack that
+	  grows past its end writes into the guard first; the kernel
+	  checks the pattern whenever it reschedules and on every tick,
+	  and panics -- naming the thread -- as soon as it finds the
+	  pattern overwritten.  Without this an overflow is silent: the
+	  stack simply runs into whatever lies below it.
+
+config STACK_GUARD_SIZE
+	int "Stack guard zone size in bytes"
+	default 32
+	range 8 1024
+	depends on STACK_GUARD
+	help
+	  Size of the guard zone at the low end of every thread stack.
+	  It is carved out of the stack, so a thread loses this much
+	  room for its own use.  An overflow is caught as soon as
+	  something is written inside the zone: 32 bytes cover ordinary
+	  stack frames, a larger zone also catches frames so tall that
+	  they would otherwise step over it in one go.
+
 config NR_IRQS
 	int "Maximum number of interrupt lines"
 	default 64
@@ -146,5 +171,14 @@ config WORKQUEUE_THREAD_PRIORITY
 	  CONFIG_NR_PRIORITIES.
 
 endif # WORKQUEUE
+
+config ASSERT
+	bool "Kernel assertions"
+	default y
+	help
+	  Compiles EAS_ASSERT() in (<eas/fatal.h>): a false condition
+	  reports the expression, file and line and stops the system
+	  through eas_panic().  Turn this off to drop the checks from a
+	  release image; eas_panic() itself is always available.
 
 endmenu

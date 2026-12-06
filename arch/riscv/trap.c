@@ -21,7 +21,8 @@
  * switch is pending (g_switch_target != NULL) the trap vector
  * performs it on exit -- deferred switching from ISR context.
  *
- * Other exceptions print a diagnostic and park.
+ * Other exceptions print a diagnostic and stop the system through
+ * eas_panic().
  */
 
 #include <eas/config.h>
@@ -31,6 +32,7 @@
 #include "riscv_irq.h"
 #include "riscv_context.h"
 #include <eas/arch.h>
+#include <eas/fatal.h>
 #include <eas/irq.h>
 #include <eas/syscall.h>
 #include "sched.h"
@@ -193,6 +195,7 @@ void riscv_trap_handler(unsigned long *frame)
 	print_hex(r_mtval());
 	putc_console('\n');
 
-	for (;;)
-		arch_cpu_idle();
+	/* The common stop (kernel/fatal.c): the board hook runs, and every
+	 * interrupt is masked before the wait. */
+	eas_panic("fatal exception (context above)");
 }

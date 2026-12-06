@@ -12,15 +12,16 @@
  *
  *   arm64_trap_handler()   synchronous: SVC syscalls dispatch to the
  *                          scheduler (g_switch_target); anything else
- *                          prints a diagnostic and parks.
+ *                          prints a diagnostic and stops the system
+ *                          through eas_panic().
  *   arm64_irq_handler()    IRQ: the GIC is acknowledged, the id mapped
  *                          to a kernel IRQ and dispatched, then
  *                          end-of-interrupt is signalled.
  *   arm64_fiq_handler()    FIQ: never signalled (GIC FIQ forwarding
- *                          disabled); parks like a fault if it ever
+ *                          disabled); stops like a fault if it ever
  *                          fires.
  *   arm64_serror_handler()  SError: no external abort sources on this
- *                          port; parks with a diagnostic.
+ *                          port; stops with a diagnostic.
  *
  * All paths return through the common exception exit, which performs
  * a pending context switch before eret.
@@ -28,6 +29,7 @@
 
 #include <eas/config.h>
 #include <eas/arch.h>
+#include <eas/fatal.h>
 #include <eas/irq.h>
 #include <eas/syscall.h>
 #include "sysreg.h"
@@ -61,7 +63,8 @@ static void print_hex(unsigned long val)
 	}
 }
 
-/** Dump the exception context and park (never returns). */
+/** Dump the exception context, then stop the system through
+ *  eas_panic() (never returns). */
 static void print_fault_and_park(unsigned long *frame, unsigned int ec)
 {
 	puts_console("exception: EC=");
@@ -81,8 +84,9 @@ static void print_fault_and_park(unsigned long *frame, unsigned int ec)
 		putc_console('\n');
 	}
 
-	for (;;)
-		arch_cpu_idle();
+	/* The common stop (kernel/fatal.c): the board hook runs, and every
+	 * interrupt is masked before the wait. */
+	eas_panic("fatal exception (context above)");
 }
 
 /* ---- Syscall dispatch ----------------------------------------------------*/

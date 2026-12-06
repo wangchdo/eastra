@@ -151,6 +151,7 @@ set(EAS_HOST_KERNEL_SOURCES
     ${EAS_ROOT}/kernel/irq.c
     ${EAS_ROOT}/kernel/sem.c
     ${EAS_ROOT}/kernel/mutex.c
+    ${EAS_ROOT}/kernel/fatal.c
     ${EAS_ROOT}/test/host/arch_stub.c
 )
 
@@ -195,6 +196,17 @@ add_executable(test_msgq
 )
 add_test(NAME test_msgq COMMAND test_msgq)
 
+# --- test_stack_guard -------------------------------------------------------
+# The thread stack guard: kernel/thread.c paints it and answers
+# kthread_stack_overflowed().  A real overflow ends in eas_panic(),
+# which aborts on the host, so only the detection is exercised.
+add_executable(test_stack_guard
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_stack_guard.c
+    ${EAS_HOST_KERNEL_SOURCES}
+    ${EAS_HOST_HEAP_SOURCES}
+)
+add_test(NAME test_stack_guard COMMAND test_stack_guard)
+
 # --- test_arm64_mmu ---------------------------------------------------------
 # arch/arm64/mmu.c derives its tables from CONFIG_RAM_BASE/SIZE alone, which
 # the host configuration does not define: each memory layout below is a
@@ -224,6 +236,6 @@ add_arm64_mmu_test(test_arm64_mmu_split 0x3FF00000 0x400000)
 # target compiles (the kernel/heap sources include <eas/config.h>).
 foreach(_t test_string test_heap test_ringbuf test_mlist test_dlist
              test_slist test_thread test_sem test_mutex test_event
-             test_msgq)
+             test_msgq test_stack_guard)
     add_dependencies(${_t} eas_host_kconfig)
 endforeach()

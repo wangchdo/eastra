@@ -138,4 +138,20 @@ struct eas_thread *ksched_pick_next(void);
 
 void ksched_resched(void);
 
+#ifdef CONFIG_STACK_GUARD
+/**
+ * @brief Has @p thread's stack guard been overwritten?
+ *
+ * The guard (CONFIG_STACK_GUARD_SIZE bytes at the low end of the
+ * stack) is painted when the thread is created (thread.c); anything
+ * that ran the stack past its end has written into it.  The scheduler
+ * asks this of the thread it reschedules and of the one each tick
+ * interrupts.
+ *
+ * @param thread  Thread to examine.
+ * @return true once any guard byte differs from the pattern.
+ */
+bool kthread_stack_overflowed(const struct eas_thread *thread);
+#endif
+
 #endif /* EAS_KERNEL_SCHED_H */

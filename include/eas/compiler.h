@@ -63,6 +63,33 @@
 #endif
 
 /**
+ * @def eas_noreturn
+ *
+ * The function never returns, so the compiler need not keep anything
+ * alive after a call to it.  On the fatal path (<eas/fatal.h>) this is
+ * what lets a caller follow eas_panic() with nothing at all.
+ */
+#if defined(__GNUC__) || defined(__clang__)
+#define eas_noreturn __attribute__((noreturn))
+#else
+#define eas_noreturn
+#endif
+
+/**
+ * @def eas_printf_like(f, v)
+ *
+ * Check a printf-style function's format string and arguments the way
+ * the compiler checks printf() itself (-Wformat): @p f is the index of
+ * the format parameter, @p v the index of the first parameter the
+ * conversions consume (the "..." itself, counting from 1).
+ */
+#if defined(__GNUC__) || defined(__clang__)
+#define eas_printf_like(f, v) __attribute__((format(printf, f, v)))
+#else
+#define eas_printf_like(f, v)
+#endif
+
+/**
  * @def eas_restrict
  *
  * C99 @c restrict keyword, portably spelled.  Used in string function

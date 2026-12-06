@@ -30,6 +30,13 @@
 #define EAS_THREAD_FLAG_HEAP_TCB   0x1u
 #define EAS_THREAD_FLAG_HEAP_STACK 0x2u
 
+#ifdef CONFIG_STACK_GUARD
+/* Fills the guard at the low end of every thread stack.  Deliberately
+ * not a value code writes on its own -- zero, 0xff and text would be
+ * mistaken for an overflow far too easily. */
+#define EAS_STACK_GUARD_BYTE 0xA5u
+#endif
+
 /* Threads parked by eas_thread_exit() awaiting the idle reaper. */
 static struct mlist g_dead_list = MLIST_INIT(g_dead_list);
 
@@ -47,6 +54,13 @@ struct eas_thread *eas_thread_create(struct eas_thread *storage, const char *nam
 		return NULL;
 	if (priority < 0 || priority >= CONFIG_NR_PRIORITIES)
 		return NULL;
+
+#ifdef CONFIG_STACK_GUARD
+	/* The guard is carved out of the stack: a stack no bigger than
+	 * the guard cannot serve a thread. */
+	if (stack_size <= CONFIG_STACK_GUARD_SIZE)
+		return NULL;
+#endif
 
 	/* Allocate thread object if not provided.  Dynamic threads use
 	 * the default kernel heap (eas_malloc family); a raw heap handle
@@ -109,6 +123,13 @@ struct eas_thread *eas_thread_create(struct eas_thread *storage, const char *nam
 	(void)name;
 #endif
 
+#ifdef CONFIG_STACK_GUARD
+	/* Paint the guard before the initial frame goes on: the frame is
+	 * built at the high end of the stack, the guard sits at the low
+	 * one. */
+	memset(t->stack_base, EAS_STACK_GUARD_BYTE, CONFIG_STACK_GUARD_SIZE);
+#endif
+
 	/* Build the initial stack frame (arch-specific). */
 	arch_stack_init(t, entry, arg);
 
@@ -121,6 +142,21 @@ struct eas_thread *eas_thread_create(struct eas_thread *storage, const char *nam
 
 	return t;
 }
+
+#ifdef CONFIG_STACK_GUARD
+bool kthread_stack_overflowed(const struct eas_thread *thread)
+{
+	const uint8_t *guard = thread->stack_base;
+
+	/* The stack grows down, so the guard is the first thing an
+	 * overflow writes into. */
+	for (size_t i = 0; i < CONFIG_STACK_GUARD_SIZE; i++) {
+		if (guard[i] != EAS_STACK_GUARD_BYTE)
+			return true;
+	}
+	return false;
+}
+#endif
 
 struct eas_thread *eas_thread_current(void)
 {

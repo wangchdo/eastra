@@ -43,7 +43,9 @@
 #include <eas/thread.h>
 #include <eas/mlist.h>
 #include <eas/arch.h>
+#include <eas/fatal.h>
 #include <stdbool.h>
+#include <string.h>
 #include "eas/clock.h"
 #include "sched.h"
 
@@ -154,6 +156,66 @@ static void idle_entry(void *arg)
 	}
 }
 
+/* ---- Stack guard ---------------------------------------------------------*/
+
+#ifdef CONFIG_STACK_GUARD
+
+/* The first thread caught with its stack guard overwritten, with the
+ * details copied out at that moment: the panic is raised by the tick
+ * handler, and by then the thread may have exited and been reaped. */
+static struct {
+	char name[CONFIG_THREAD_NAME_SIZE > 0 ? CONFIG_THREAD_NAME_SIZE + 1 : 1];
+	unsigned int prio;
+	const uint8_t *base;
+	const uint8_t *top;
+} g_stack_overflow;
+static bool g_stack_overflowed;
+
+/**
+ * @brief Record @p thread if its stack guard is overwritten.
+ *
+ * Called wherever a thread stops running on its own stack for the
+ * moment: by ksched_resched() (it may be switched out right after)
+ * and by ksched_tick() (for the thread the tick interrupted).  Only
+ * records: reporting here would print on the stack that overflowed,
+ * so the tick handler does that, on the ISR stack.
+ *
+ * @param thread  Thread that was running (NULL before the scheduler
+ *                starts).
+ */
+static void stack_guard_note(struct eas_thread *thread)
+{
+	if (thread == NULL || g_stack_overflowed || !kthread_stack_overflowed(thread))
+		return;
+
+	g_stack_overflowed = true;
+#if CONFIG_THREAD_NAME_SIZE > 0
+	memcpy(g_stack_overflow.name, thread->name, sizeof(g_stack_overflow.name));
+#endif
+	g_stack_overflow.prio = thread->sched_priority;
+	g_stack_overflow.base = thread->stack_base;
+	g_stack_overflow.top = (const uint8_t *)thread->stack_base + thread->stack_size;
+}
+
+/** Stop the system over a recorded overflow.  Runs in the clock ISR.
+ *  Nothing beyond an overflow can be trusted: the stack has already
+ *  run into whatever lies below it. */
+static eas_noreturn void stack_guard_panic(void)
+{
+#if CONFIG_THREAD_NAME_SIZE > 0
+	const char *name = g_stack_overflow.name;
+#else
+	const char *name = "(unnamed)";
+#endif
+
+	eas_panic("stack overflow: thread \"%s\" (prio %u) wrote past the low end of its "
+		  "stack %p-%p; give it a larger stack",
+		  name, g_stack_overflow.prio, (const void *)g_stack_overflow.base,
+		  (const void *)g_stack_overflow.top);
+}
+
+#endif /* CONFIG_STACK_GUARD */
+
 /* ---- Tick ----------------------------------------------------------------*/
 
 /* Windowed CPU-load accounting: every tick is charged to the idle
@@ -181,6 +243,15 @@ void ksched_tick(void)
 	struct mlist_node *pos;
 	struct mlist_node *tmp;
 	bool switch_required = false;
+
+#ifdef CONFIG_STACK_GUARD
+	/* The thread the tick interrupted is on its stack right now; one
+	 * recorded by ksched_resched() but not yet interrupted is
+	 * reported from here, off its stack. */
+	stack_guard_note(g_current_thread);
+	if (g_stack_overflowed)
+		stack_guard_panic();
+#endif
 
 	/* CPU-load accounting: a tick spent in the idle thread means
 	 * nothing was ready. */
@@ -399,6 +470,12 @@ struct eas_thread *ksched_pick_next(void)
 void ksched_resched(void)
 {
 	struct eas_thread *current = g_current_thread;
+
+#ifdef CONFIG_STACK_GUARD
+	/* The last moment the running thread is known to be on its own
+	 * stack: record a broken guard before it may be switched out. */
+	stack_guard_note(current);
+#endif
 
 	if (current != NULL && current != g_idle_thread && ksched_thread_is_ready(current)) {
 		ksched_remove_from_ready(current);

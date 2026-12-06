@@ -15,6 +15,7 @@
 
 #include <eas/config.h>
 #include <eas/arch.h>
+#include <eas/fatal.h>
 #include <eas/irq.h>
 #include <eas/syscall.h>
 #include <eas/sys/printk.h>
@@ -76,9 +77,9 @@ void cortexm_irq_dispatch(unsigned int hw_irq)
 /* ---------------- faults ---------------------------------------- */
 
 /**
- * Print the fault context and park.  @p exc_return's bit 2 told the
- * asm entry which stack holds the frame (already resolved, passed
- * as @p frame).
+ * Print the fault context, then stop the system through eas_panic().
+ * @p exc_return's bit 2 told the asm entry which stack holds the
+ * frame (already resolved, passed as @p frame).
  */
 void cortexm_fault(uint32_t *frame, uint32_t exc_return)
 {
@@ -113,6 +114,7 @@ void cortexm_fault(uint32_t *frame, uint32_t exc_return)
 	else
 		printk("[arm] faulted before any thread was current\n");
 
-	for (;;)
-		arch_cpu_idle();
+	/* The common stop (kernel/fatal.c): the board hook runs, and every
+	 * interrupt is masked before the wait. */
+	eas_panic("fatal exception (context above)");
 }
