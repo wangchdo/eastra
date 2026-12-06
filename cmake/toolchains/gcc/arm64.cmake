@@ -12,8 +12,8 @@
 # freestanding image the same way.
 #
 # Loaded by project() -- must not create targets.  Arch flags are
-# fixed for the port: ARMv8-A, general-purpose registers only (the
-# kernel never touches FP/SIMD, so no FPU state save/restore).
+# fixed for the port: ARMv8-A, with FP/SIMD allowed (see the note at
+# -march below for why there is no -mgeneral-regs-only).
 
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)

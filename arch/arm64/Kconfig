@@ -14,9 +14,9 @@ config ARCH_ARM64_MARCH
 	string "GCC -march flag"
 	default "armv8-a"
 	help
-	  Base architecture for the build.  The kernel is compiled without
-	  FP/SIMD (-mgeneral-regs-only in the toolchain file), so no FPU
-	  state save/restore is needed.
+	  Base architecture for the build.  FP/SIMD is not forbidden: the
+	  toolchain file adds no -mgeneral-regs-only, because printk's %f
+	  and a few drivers use floating point.
 
 config ARM64_TIMER_VIRT
 	bool "Use the virtual timer (CNTV) as the tick source"
