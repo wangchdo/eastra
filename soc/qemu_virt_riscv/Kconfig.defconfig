@@ -4,10 +4,12 @@
 # QEMU virt RISC-V SoC defaults.
 #
 # Sourced after the board Kconfig (which selects SOC_QEMU_VIRT_RISCV)
-# and after the arch / driver Kconfig (which declare the symbols
-# CLINT_BASE, PLIC_BASE).  This file supplies the QEMU-virt-specific
-# default values for those symbols so the board defconfig only
-# carries board-level choices (RAM size, XLEN).
+# and after the arch / driver Kconfig (which declares the symbol
+# CLINT_BASE).  This file supplies the QEMU-virt-specific default
+# values for it so the board defconfig only carries board-level
+# choices (RAM size, XLEN).  The PLIC is a device-tree instance
+# (qemu_virt_riscv.dtsi): its register block and source count come
+# from the node, not from Kconfig.
 #
 # kconfiglib evaluates a symbol's default only when the symbol is
 # visible, so each default is guarded by "if SOC_QEMU_VIRT_RISCV".
@@ -21,14 +23,6 @@ config CLINT_BASE
 
 config CLINT_MTIME_HZ
 	default 10000000
-
-# ---- PLIC (external interrupts) -------------------------------------
-
-config PLIC_BASE
-	default 0x0C000000
-
-config PLIC_IRQ_NUM
-	default 53
 
 # ---- Intel e1000 NIC (QEMU -device e1000) ---------------------------
 

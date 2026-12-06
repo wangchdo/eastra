@@ -16,7 +16,6 @@
 
 #include <eas/config.h>
 #include "clint.h"
-#include "plic.h"
 
 /* Single hart for this port. */
 #define QEMU_RISCV_NHARTS 1

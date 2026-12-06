@@ -13,8 +13,8 @@
  *     &usart1 { status = "okay"; };
  *
  * Interrupt numbers are NVIC lines: 0-based external lines (vector
- * number - 16).  The NVIC needs no bring-up, so it has no node
- * here.
+ * number - 16).  The NVIC needs no bring-up, so unlike the GIC and
+ * the PLIC it is not a DT instance.
  */
 / {
 	soc {

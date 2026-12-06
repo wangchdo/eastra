@@ -8,19 +8,8 @@
 
 if SOC_BCM2711
 
-# ---- GIC-400 (BCM2711) ----------------------------------------------
-# The BCM2711 maps the GIC at ctrl_base(0xff800000) + 0x40000:
-#   GICD = 0xff841000,  GICC = 0xff842000
+# Every instance parameter -- the GIC-400's two register blocks,
+# the PL011's -- comes from the device tree (bcm2711.dtsi, which
+# the board's board.dts includes); no Kconfig defaults needed.
 
-config GICD_BASE
-	default 0xff841000
-
-config GICC_BASE
-	default 0xff842000
-
-# ---- PL011 UART ----------------------------------------------------
-#
-# Instance parameters come from the device tree (board.dts); no
-# Kconfig defaults needed.
-#
 endif # SOC_BCM2711

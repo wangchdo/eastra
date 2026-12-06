@@ -19,7 +19,8 @@
  *   CPU-interface priority mask (GICC_PMR = GIC_KERNEL_PMR): every
  *   kernel-enabled line and the timer PPI sit in the 0x10..0xF0
  *   band and are masked, while the priority-0 fast tier stays live
- *   (such an ISR must not call any kernel API -- see gic.h).  SVC
+ *   (such an ISR must not call any kernel API -- see
+ *   <eas/drivers/gic_v2.h>).  SVC
  *   syscalls are synchronous exceptions, unaffected by either
  *   mask, so yield-inside-a-kernel-lock traps immediately; the
  *   context switch happens inline on exception exit, at no priority
@@ -35,9 +36,9 @@
 #include <eas/config.h>
 #include <eas/arch.h>
 #include <eas/irq.h>
+#include <eas/drivers/gic_v2.h>
 #include "sysreg.h"
 #include "arm64_irq.h"
-#include "gic.h"
 
 volatile unsigned int g_isr_nest_count;
 

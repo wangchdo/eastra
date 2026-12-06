@@ -18,7 +18,6 @@
 
 #include <eas/config.h>
 #include "board.h"
-#include "plic.h"
 
 #include <eas/console.h>
 #include <eas/drivers/uart.h>
@@ -30,7 +29,7 @@ void eas_board_init(void)
 {
 	/* Initialize the PLIC first so device init hooks can register
 	 * their ISRs. */
-	plic_init();
+	DT_PLIC_INIT();
 
 	/* Bring up the console UART (instance from board.dts; the
 	 * generated macros are named by node label/alias, not driver, so

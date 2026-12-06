@@ -5,7 +5,7 @@
 
 /**
  * @file
- * @brief GIC-400 interrupt controller driver
+ * @brief ARM GIC-400 interrupt controller driver (GICv2)
  *
  * Minimal GICv2 programming for a single CPU at EL1:
  *
@@ -15,13 +15,16 @@
  *   - GICD_ICENABLER / ICPENDR / ICACTIVER: forget whatever a boot
  *     firmware left behind
  *   - GICC_PMR: allow all priorities
- *   - GICD_ISENABLER<n>: enable the timer PPI and SPI lines
+ *   - GICD_ISENABLER<n>: enable the lines the kernel connects
+ *     (arch_irq_connect()) and the timer PPI (arch/arm64/timer.c)
  *   - GICC_IAR / GICC_EOIR: acknowledge and complete
  *
- * The kernel clock tick arrives as PPI id ARM64_TIMER_PPI_ID (30 for
- * the physical timer, 27 for the virtual one: arch/arm64/Kconfig);
- * peripherals are SPIs (the PL011 is id 33 on QEMU virt, 153 on the
- * BCM2711).
+ * The controller is a DT instance (compatible "arm,gic-400"): the two
+ * reg entries of its node are the distributor and the CPU-interface
+ * base addresses, and gic_v2_device_init() brings both up.  The tick
+ * arrives as a PPI (id 27 for the virtual timer, 30 for the physical
+ * one); peripherals are SPIs (the PL011 is id 33 on QEMU virt, 153 on
+ * the BCM2711).
  *
  * Two worlds share this file.  Under QEMU the GIC is seen in its
  * reset state -- everything disabled, pending and active registers
@@ -37,37 +40,44 @@
  * zero, and the timer line is delivered all the same.
  *
  * gic_report() then prints what the controller says about itself --
- * its size, and the timer line's priority as read back -- once a
- * console exists to print it on.
+ * its size -- once a console exists to print it on.
  */
 
-#include <eas/config.h>
-#include "gic.h"
-#include "sys_io.h"
-#include "sysreg.h"
-#include "arm64_irq.h"
-#include <generated/autoconf.h>
+#include <eas/device.h>
+#include <eas/drivers/gic_v2.h>
 #include <eas/sys/printk.h>
+#include <sys_io.h>
+#include <sysreg.h>
 
-#define GICD_BASE CONFIG_GICD_BASE
-#define GICC_BASE CONFIG_GICC_BASE
+#include "gic_v2_prv.h"
+
+/* The controller in use: the instance brought up most recently.  The
+ * distributor is this file's business alone; the CPU interface's
+ * base is published for the context-switch exit path
+ * (arch/arm64/vector.S). */
+static uintptr_t gicd_base;
+uintptr_t gic_v2_cpu_base;
 
 /* Distributor registers. */
-#define GICD_CTLR       (GICD_BASE + 0x000)
-#define GICD_TYPER      (GICD_BASE + 0x004)
-#define GICD_ISENABLER  (GICD_BASE + 0x100)
-#define GICD_ICENABLER  (GICD_BASE + 0x180)
-#define GICD_ICPENDR    (GICD_BASE + 0x280)
-#define GICD_ICACTIVER  (GICD_BASE + 0x380)
-#define GICD_IPRIORITYR (GICD_BASE + 0x400)
-#define GICD_IGROUPR    (GICD_BASE + 0x080)
-#define GICD_ITARGETSR  (GICD_BASE + 0x800)
+#define GICD_CTLR       (gicd_base + 0x000)
+#define GICD_TYPER      (gicd_base + 0x004)
+#define GICD_ISENABLER  (gicd_base + 0x100)
+#define GICD_ICENABLER  (gicd_base + 0x180)
+#define GICD_ICPENDR    (gicd_base + 0x280)
+#define GICD_ICACTIVER  (gicd_base + 0x380)
+#define GICD_IPRIORITYR (gicd_base + 0x400)
+#define GICD_IGROUPR    (gicd_base + 0x080)
+#define GICD_ITARGETSR  (gicd_base + 0x800)
 
 /* CPU interface registers. */
-#define GICC_CTLR (GICC_BASE + 0x000)
-#define GICC_PMR  (GICC_BASE + 0x004)
-#define GICC_IAR  (GICC_BASE + 0x00C)
-#define GICC_EOIR (GICC_BASE + 0x010)
+#define GICC_CTLR (gic_v2_cpu_base + 0x000)
+#define GICC_PMR  (gic_v2_cpu_base + 0x004)
+#define GICC_IAR  (gic_v2_cpu_base + 0x00C)
+#define GICC_EOIR (gic_v2_cpu_base + 0x010)
+
+/* GIC interrupt ids: SGIs 0..15, PPIs 16..31 (per-CPU), SPIs 32 and
+ * up. */
+#define GIC_V2_SPI_BASE 32u
 
 /* GICD_CTLR: EnableGrp0 (bit 0) and EnableGrp1 (bit 1).  The kernel
  * puts every line in group 1; group 0 is enabled as well so the
@@ -96,6 +106,8 @@
 #define GICC_ENABLE_GRP1 2u
 #define GICC_ACK_CTL     4u
 #define GICC_ENABLE      (GICC_ENABLE_GRP0 | GICC_ENABLE_GRP1 | GICC_ACK_CTL)
+/* What unmasked operation runs at; also written by the context-switch
+ * exit path (arch/arm64/vector.S, same value). */
 #define GIC_PMR_ALL   0xFFu
 #define GIC_RWP_SPINS 1000000u
 
@@ -127,8 +139,13 @@ static void gic_dist_broadcast(uintptr_t reg, uint32_t value)
 		sys_write32(reg + set * 4u, value);
 }
 
-void gic_init(void)
+int gic_v2_device_init(struct device *dev)
 {
+	const struct gic_v2_config *cfg = dev->config;
+
+	gicd_base = cfg->dist_base;
+	gic_v2_cpu_base = cfg->cpu_base;
+
 	/* Quiesce both halves before touching anything a live controller
 	 * could act on. */
 	sys_write32(GICC_CTLR, 0);
@@ -144,26 +161,19 @@ void gic_init(void)
 	gic_dist_broadcast(GICD_IGROUPR, ~0u);
 	gic_dist_wait_rwp();
 
-	/* Enable the timer PPI inside the kernel priority band, so
-	 * kernel critical sections (GICC_PMR masking) mask the tick.
-	 * gic_irq_enable() targets and enables the line. */
-	gic_irq_set_priority(ARM64_TIMER_PPI_ID, 1);
-	gic_irq_enable(ARM64_TIMER_PPI_ID);
-
 	/* Distributor, then CPU interface: accept all priorities. */
 	sys_write32(GICD_CTLR, GICD_ENABLE);
 	gic_dist_wait_rwp();
 	sys_write32(GICC_PMR, GIC_PMR_ALL);
 	sys_write32(GICC_CTLR, GICC_ENABLE);
+
+	dev->state |= EAS_DEVICE_STATE_READY;
+	return 0;
 }
 
 void gic_report(void)
 {
-	unsigned int id = ARM64_TIMER_PPI_ID;
-	unsigned int prio = sys_read32(GICD_IPRIORITYR + (id / 4u) * 4u);
-
-	prio = (prio >> ((id % 4u) * 8u)) & 0xFFu;
-	printk("gic: %u interrupts, timer PPI %u priority 0x%02x\n", gic_lines() * 32u, id, prio);
+	printk("gic: %u interrupts\n", gic_lines() * 32u);
 }
 
 void gic_irq_enable(unsigned int id)
@@ -172,7 +182,7 @@ void gic_irq_enable(unsigned int id)
 	 * per-CPU and ignore ITARGETSR, so skip them.  A real GIC-400
 	 * resets the SPI target registers to 0 -- targeting here is what
 	 * makes the line arrive at all; QEMU's model presets CPU 0. */
-	if (id >= ARM64_GIC_SPI_BASE) {
+	if (id >= GIC_V2_SPI_BASE) {
 		unsigned int reg = id / 4u;
 		unsigned int shift = (id % 4u) * 8u;
 		uint32_t val = sys_read32(GICD_ITARGETSR + reg * 4u);
@@ -194,7 +204,7 @@ void gic_irq_disable(unsigned int id)
 
 void gic_irq_set_priority(unsigned int id, unsigned int prio)
 {
-	/* One byte per id, kernel prio in the MSBs (see gic.h). */
+	/* One byte per id, kernel prio in the MSBs (see gic_v2.h). */
 	unsigned int reg = id / 4u;
 	unsigned int shift = (id % 4u) * 8u;
 	uint32_t val = sys_read32(GICD_IPRIORITYR + reg * 4u);
@@ -212,7 +222,7 @@ void gic_pmr_set(unsigned int pmr)
 {
 	sys_write32(GICC_PMR, pmr);
 	/* The write crosses the bus to the GIC; serialize so the new
-	 * mask governs from the next instruction (see gic.h). */
+	 * mask governs from the next instruction (see gic_v2.h). */
 	ARM64_DSB_SY();
 	ARM64_ISB();
 }

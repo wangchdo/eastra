@@ -17,7 +17,9 @@
  *
  * Interrupt numbers are GIC interrupt ids (SGI 0..15, PPI 16..31,
  * SPI 32 and up): ARM's own binding spells an SPI as <type id
- * flags>, but the generator consumes the bare id.
+ * flags>, but the generator consumes the bare id.  The GIC is a DT
+ * instance too (drivers/intc/gic_v2.c), and gen_dt.py runs it
+ * before the first device that takes an interrupt line.
  */
 / {
 	soc {
@@ -28,7 +30,8 @@
 		interrupt-parent = <&gic>;
 
 		/* GIC-400: the two reg entries are the distributor
-		 * (0x08000000) and the CPU interface (0x08010000). */
+		 * (0x08000000) and the CPU interface (0x08010000) -- the
+		 * addresses the driver programs. */
 		gic: interrupt-controller@8000000 {
 			compatible = "arm,gic-400";
 			reg = <0x0 0x08000000 0x0 0x10000>,

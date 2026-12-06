@@ -1,0 +1,26 @@
+{#
+ # Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+ #
+ # SiFive platform-level interrupt controller (PLIC) DT configuration
+ # template, for the "riscv,plic0" / "sifive,plic-1.0.0" nodes.
+ #
+ # The controller is a DT instance like any other, so the boot flow
+ # needs no board hook for it: dt_init_early() runs this init before
+ # the first device that takes an interrupt line (gen_dt.py orders
+ # every such instance after the interrupt controllers).  The node's
+ # reg is the register block, riscv,ndev the number of sources.
+ #}
+{% set compatible = ["riscv,plic0", "sifive,plic-1.0.0"] %}
+{% set required = ["reg", "riscv,ndev"] %}
+{% set init = "early" %}
+/* Generated from board.dts by gen_dt.py -- do not edit. */
+
+#include "plic_sifive_prv.h"
+
+{% for n in nodes -%}
+PLIC_SIFIVE_DEVICE_DEFINE({{ prefix }}_{{ n.unit }}, "{{ n.label or n.name }}",
+	.base = {{ n.reg[0].addr | hex }},
+	.ndev = {{ n.props["riscv,ndev"] }},
+);
+
+{% endfor %}

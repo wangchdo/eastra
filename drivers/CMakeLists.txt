@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
 #
 
+add_subdirectory(intc)
 add_subdirectory(serial)
 add_subdirectory(gpio)
 add_subdirectory(pinctrl)

@@ -3,9 +3,10 @@
 # QEMU virt ARM64 SoC configuration.
 #
 # The QEMU "virt" machine (aarch64): GIC-400 interrupt controller,
-# one PL011 UART at 0x09000000, and the ARM generic timer.  A board
-# selects SOC_QEMU_VIRT_ARM64; the peripheral base defaults live in
-# Kconfig.defconfig.
+# one PL011 UART, and the ARM generic timer.  A board selects
+# SOC_QEMU_VIRT_ARM64; the two peripherals are device-tree
+# instances (qemu_virt_arm64.dtsi, at the addresses -machine virt
+# gives them).
 
 config SOC_QEMU_VIRT_ARM64
 	bool "QEMU virt ARM64 SoC"

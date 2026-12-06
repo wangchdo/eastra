@@ -74,4 +74,3 @@ config ARCH_RISCV_MABI
 	  through the soft-float library -- printk's %f does.
 
 source "arch/riscv/Kconfig.clint"
-source "arch/riscv/Kconfig.plic"

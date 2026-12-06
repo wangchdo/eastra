@@ -40,7 +40,6 @@
  */
 
 #include "arm64_context.h"
-#include <eas/config.h> /* CONFIG_GICC_BASE for the PMR release below */
 
     .extern arm64_trap_handler
     .extern arm64_irq_handler
@@ -49,6 +48,7 @@
     .extern g_isr_nest_count
     .extern g_current_thread
     .extern g_switch_target
+    .extern gic_v2_cpu_base
     .extern __isr_stack_top__
 
     .text
@@ -251,7 +251,12 @@ arm64_exception_exit:
 	 * exact point for the same reason (its exit tail).  The
 	 * resumed thread redoes its own nested state via
 	 * eas_exit_critical(key) after its yield point. */
-	ldr x0, =(CONFIG_GICC_BASE + 4) /* GICC_PMR */
+	/* The CPU interface of the controller in use: its base is a
+	 * device-tree fact the GIC driver publishes, not a
+	 * compile-time one. */
+	ldr	x0, =gic_v2_cpu_base
+	ldr	x0, [x0]
+	add	x0, x0, #4 /* GICC_PMR */
 	mov w1, #0xFF /* GIC_PMR_ALL: every priority passes */
 	str w1, [x0]
 	dsb sy

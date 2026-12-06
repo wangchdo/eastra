@@ -32,6 +32,7 @@
 #include "riscv_irq.h"
 #include "riscv_context.h"
 #include <eas/arch.h>
+#include <eas/drivers/plic_sifive.h>
 #include <eas/fatal.h>
 #include <eas/irq.h>
 #include <eas/syscall.h>
@@ -52,10 +53,6 @@ static inline void putc_console(char c)
 		arch_putc('\r');
 	arch_putc(c);
 }
-
-/* Forward decl: the PLIC driver claims the pending external source and
- * dispatches it through eas_irq_dispatch() for each source id. */
-extern void plic_dispatch(void);
 
 /**
  * @brief Map a machine interrupt cause code to a kernel IRQ number.

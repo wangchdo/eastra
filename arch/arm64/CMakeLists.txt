@@ -9,7 +9,6 @@ eas_library(eas_arch
         trap.c
         irq.c
         timer.c
-        gic.c
         syscall.c
         thread.c
         cpu_idle.c

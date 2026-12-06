@@ -1,0 +1,26 @@
+#
+# Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+#
+# Interrupt controller drivers.
+#
+# Like any other driver, a controller is a DT instance: the board's
+# board.dts names it (compatible), and the driver's template takes
+# its register addresses from the node -- nothing here repeats them.
+#
+
+config INTC_GIC_V2
+	bool "ARM GIC-400 (GICv2) interrupt controller driver"
+	default y if ARCH_ARM64
+	help
+	  Driver for the ARM GIC-400, as found on the QEMU virt machine
+	  and the BCM2711 (Raspberry Pi 4B).  The distributor and the
+	  CPU-interface base addresses are the two reg entries of the
+	  instance's device-tree node (gic_v2.dt.jinja2).
+
+config INTC_PLIC_SIFIVE
+	bool "SiFive platform-level interrupt controller (PLIC) driver"
+	default y if ARCH_RISCV
+	help
+	  Driver for the RISC-V PLIC, as found on the QEMU virt machine.
+	  The register block is the instance's device-tree reg, and
+	  riscv,ndev its number of sources (plic_sifive.dt.jinja2).

@@ -6,8 +6,7 @@
 # 0xfe201000, and the ARM generic timer.  It runs on real hardware
 # (boards/raspi4b), which selects SOC_BCM2711.  The peripheral
 # inventory lives in bcm2711.dtsi (boards include it and enable the
-# instances they wire up); the peripheral base defaults live in
-# Kconfig.defconfig.
+# instances they wire up); so do the instances' register addresses.
 
 config SOC_BCM2711
 	bool "Broadcom BCM2711 (Raspberry Pi 4, Cortex-A72)"

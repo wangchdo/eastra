@@ -11,17 +11,8 @@
 
 if SOC_QEMU_VIRT_ARM64
 
-# ---- GIC-400 ---------------------------------------------------------
+# Every instance parameter -- the GIC-400's two register blocks,
+# the PL011's -- comes from the device tree (qemu_virt_arm64.dtsi,
+# which the board's board.dts includes); no Kconfig defaults needed.
 
-config GICD_BASE
-	default 0x08000000
-
-config GICC_BASE
-	default 0x08010000
-
-# ---- PL011 UART ------------------------------------------------------
-#
-# Instance parameters come from the device tree (board.dts); no
-# Kconfig defaults needed.
-#
 endif # SOC_QEMU_VIRT_ARM64

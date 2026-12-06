@@ -8,7 +8,6 @@ eas_library(eas_arch
         trap_vector.S
         trap.c
         clint.c
-        plic.c
         thread.c
         irq.c
         syscall.c

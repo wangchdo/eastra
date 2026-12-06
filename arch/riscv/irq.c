@@ -24,16 +24,17 @@
  * handler.
  *
  * The arch IRQ hooks (arch_irq_hw_to_irq / arch_irq_connect /
- * arch_irq_disconnect) bridge the kernel IRQ API to the PLIC driver.
+ * arch_irq_disconnect) bridge the kernel IRQ API to the PLIC driver
+ * (drivers/intc/plic_sifive.c).
  */
 
 #include <eas/config.h>
 #include <eas/arch.h>
 #include <eas/irq.h>
+#include <eas/drivers/plic_sifive.h>
 #include "riscv_csr.h"
 #include "riscv_encoding.h"
 #include "riscv_irq.h"
-#include "plic.h"
 
 /*
  * Trap nesting depth.  Incremented by g_trap_vector on entry,
@@ -99,16 +100,22 @@ bool arch_in_isr(void)
 
 int arch_irq_hw_to_irq(unsigned int hw_irq)
 {
-	/* hw_irq is a PLIC source id (1..PLIC_IRQ_NUM-1). */
-	if (hw_irq == 0 || hw_irq >= PLIC_IRQ_NUM)
+	/* hw_irq is a PLIC source id (1..plic_num_sources()-1). */
+	if (hw_irq == 0 || hw_irq >= plic_num_sources())
 		return -1;
 	return eas_irq_from_plic(hw_irq);
 }
 
 int arch_irq_connect(unsigned int hw_irq, unsigned int prio)
 {
-	if (hw_irq == 0 || hw_irq >= PLIC_IRQ_NUM)
+	if (hw_irq == 0 || hw_irq >= plic_num_sources())
 		return -1;
+
+	/* The hart's gate for everything the PLIC forwards (mie.MEIE),
+	 * opened with the first line connected.  What still gates all
+	 * interrupts globally is mstatus.MIE, set by the scheduler's
+	 * first mret. */
+	RISCV_CSR_SET(mie, MIE_MEIE);
 
 	/* prio 0 means "controller default" -- the PLIC never interrupts
 	 * at priority 0, so use the lowest real priority instead. */
@@ -119,7 +126,7 @@ int arch_irq_connect(unsigned int hw_irq, unsigned int prio)
 
 int arch_irq_disconnect(unsigned int hw_irq)
 {
-	if (hw_irq == 0 || hw_irq >= PLIC_IRQ_NUM)
+	if (hw_irq == 0 || hw_irq >= plic_num_sources())
 		return -1;
 
 	plic_irq_disable(hw_irq);

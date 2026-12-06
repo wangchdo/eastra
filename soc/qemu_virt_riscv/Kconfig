@@ -10,8 +10,10 @@
 # property, not a SoC one.
 #
 # A board selects SOC_QEMU_VIRT_RISCV; the matching defaults for the
-# SoC's peripheral base addresses live in Kconfig.defconfig so that the
-# board's defconfig only carries board-level choices (RAM size, XLEN).
+# SoC's Kconfig-described peripherals (the CLINT) live in
+# Kconfig.defconfig so that the board's defconfig only carries
+# board-level choices (RAM size, XLEN).  The PLIC and the UART are
+# device-tree instances (qemu_virt_riscv.dtsi).
 #
 
 config SOC_QEMU_VIRT_RISCV

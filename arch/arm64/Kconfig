@@ -69,5 +69,3 @@ config ARM64_MMU
 	  (CONFIG_RAM_BASE, CONFIG_RAM_SIZE) then becomes Normal
 	  write-back cacheable memory and everything else Device-nGnR,
 	  with virtual equal to physical.
-
-source "arch/arm64/Kconfig.gic"

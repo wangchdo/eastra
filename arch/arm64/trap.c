@@ -32,10 +32,10 @@
 #include <eas/fatal.h>
 #include <eas/irq.h>
 #include <eas/syscall.h>
+#include <eas/drivers/gic_v2.h>
 #include "sysreg.h"
 #include "arm64_context.h"
 #include "arm64_irq.h"
-#include "gic.h"
 #include "sched.h"
 
 static void puts_console(const char *s)

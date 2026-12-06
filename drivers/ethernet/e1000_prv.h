@@ -82,8 +82,10 @@ struct e1000_data {
 extern const struct ethernet_driver_ops e1000_driver_ops;
 
 /** Uniform device.init hook: probes PCI, resets the device,
- * registers a net_dev, and wires the ISR.  Requires net_init() and
- * plic_init() to have run. */
+ * registers a net_dev, and wires the ISR.  Requires net_init() to
+ * have run; the interrupt controller is up by then (dt_init_early()
+ * runs the interrupt-controller instances before the devices whose
+ * lines they carry). */
 int e1000_device_init(struct device *dev);
 
 /**

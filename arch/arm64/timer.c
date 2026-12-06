@@ -21,12 +21,17 @@
  * the next deadline, the control register the enable bit.  The
  * kernel clock ISR calls arch_timer_rearm() to schedule the next
  * deadline.
+ *
+ * The timer's interrupt is the PPI named by ARM64_TIMER_PPI_ID
+ * (arm64_irq.h); arch_timer_init() connects it to the interrupt
+ * controller like any other device's line.
  */
 
 #include <eas/config.h>
 #include <eas/arch.h>
 #include <eas/sys/printk.h>
 
+#include "arm64_irq.h"
 #include "sysreg.h"
 
 #ifdef CONFIG_ARM64_TIMER_VIRT
@@ -61,6 +66,14 @@ void arch_timer_init(void)
 	timer_interval = freq / CONFIG_TICKS_PER_SEC;
 	if (timer_interval == 0)
 		timer_interval = 1;
+
+	/* The timer's line at the interrupt controller, the way every
+	 * other device's line goes: into the kernel priority band (prio
+	 * 1), so kernel critical sections -- GICC_PMR masking -- mask
+	 * the tick with the rest of it.  The tick handler is in the
+	 * kernel IRQ table by now: kclock_init() attached it before
+	 * calling this. */
+	arch_irq_connect(ARM64_TIMER_PPI_ID, 1);
 
 	ARCH_TIMER_SET_DEADLINE(started + timer_interval);
 	ARCH_TIMER_START(); /* ENABLE, not masked */

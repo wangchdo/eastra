@@ -26,7 +26,6 @@
 #include <eas/drivers/uart.h>
 #include <eas/arch.h>
 #include <eas/sys/printk.h>
-#include <gic.h>
 #include <mmu.h>
 
 extern char __isr_stack_bottom__[];
@@ -44,7 +43,7 @@ void eas_board_init(void)
 	 * interrupt line, and the timer PPI armed later by eas_boot()
 	 * must be routable.  (The ISR stack is poisoned from head.S
 	 * before any frame exists on it.) */
-	gic_init();
+	DT_GIC_INIT();
 
 	/* Console UART: the DT-generated PL011 instance's uniform init
 	 * hook programs the UART and registers its ISR; then select it

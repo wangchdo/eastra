@@ -34,6 +34,6 @@ source "subsys/Kconfig"
 source "test/target/Kconfig"
 
 # SoC defaults are sourced last so that the symbols they provide
-# defaults for (CLINT_BASE, PLIC_BASE, 16550_UART0_*, ...) have already
+# defaults for (CLINT_BASE, E1000_ECAM_BASE, ...) have already
 # been declared by the arch / driver Kconfig above.
 osource "$(srctree)/soc/$(SOC)/Kconfig.defconfig"

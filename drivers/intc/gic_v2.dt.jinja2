@@ -1,0 +1,25 @@
+{#
+ # Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+ #
+ # ARM GIC-400 (GICv2) DT configuration template.
+ #
+ # The controller is a DT instance like any other, so the boot flow
+ # needs no board hook for it: dt_init_early() runs this init before
+ # the first device that takes an interrupt line (gen_dt.py orders
+ # every such instance after the interrupt controllers).  The two reg
+ # entries of the node are the distributor and the CPU interface.
+ #}
+{% set compatible = ["arm,gic-400"] %}
+{% set required = ["reg"] %}
+{% set init = "early" %}
+/* Generated from board.dts by gen_dt.py -- do not edit. */
+
+#include "gic_v2_prv.h"
+
+{% for n in nodes -%}
+GIC_V2_DEVICE_DEFINE({{ prefix }}_{{ n.unit }}, "{{ n.label or n.name }}",
+	.dist_base = {{ n.reg[0].addr | hex }},
+	.cpu_base = {{ n.reg[1].addr | hex }},
+);
+
+{% endfor %}

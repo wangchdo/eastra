@@ -34,10 +34,10 @@
 #include <generated/dt_devices.h>
 #include <eas/arch.h>
 #include <eas/console.h>
+#include <eas/drivers/gic_v2.h>
 #include <eas/drivers/gpio.h>
 #include <eas/drivers/uart.h>
 #include <eas/sys/printk.h>
-#include <gic.h>
 #include <mmu.h>
 #include <sys_io.h>
 
@@ -160,15 +160,16 @@ void eas_board_init(void)
 {
 	board_uart_pins_init();
 
-	gic_init();
+	DT_GIC_INIT();
 
 	DT_ALIAS_SERIAL0_INIT();
 	uart_console_set(DT_CONSOLE);
 	printk("\n[eastra] raspi4b boot\n");
 
-	/* What the kernel is running on, one line each.  gic_init() ran
-	 * before the console existed, so its read-back is asked for
-	 * here; the exception level tells whether the EL2 -> EL1 drop
+	/* What the kernel is running on, one line each.  The GIC
+	 * instance came up before the console existed, so its
+	 * read-back is asked for here; the exception level tells
+	 * whether the EL2 -> EL1 drop
 	 * landed, and the generic timer's frequency is the number the
 	 * tick is derived from (54 MHz on this SoC). */
 	printk("[eastra] raspi4b: EL%u, generic timer %u Hz\n", (unsigned)ARM64_CURRENTEL_GET(),

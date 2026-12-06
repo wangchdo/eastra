@@ -16,8 +16,10 @@
  * device it adds on the command line (the riscv64 board's e1000),
  * are board facts and stay in board.dts.
  *
- * Interrupt numbers are PLIC source ids; the PLIC's reg is its
- * register block and riscv,ndev its number of sources.
+ * Interrupt numbers are PLIC source ids.  The PLIC is a DT instance
+ * too (drivers/intc/plic_sifive.c): reg is its register block,
+ * riscv,ndev its number of sources, and gen_dt.py runs it before
+ * the first device that takes an interrupt line.
  */
 / {
 	plic: interrupt-controller@c000000 {

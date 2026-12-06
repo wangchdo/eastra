@@ -10,6 +10,8 @@
 
 menu "Drivers"
 
+source "drivers/intc/Kconfig"
+
 source "drivers/serial/Kconfig"
 
 source "drivers/gpio/Kconfig"

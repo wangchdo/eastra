@@ -59,10 +59,14 @@ code survives swapping a device for another compatible:
                               reference the template declared (dma,
                               bus, codec, dai, pin banks, ...) is an
                               ordering edge, so a provider inits
-                              before its consumers.  Original DT
-                              order breaks ties; a phandle cycle
-                              fails the generation with its members;
-                              an early-phase instance depending on a
+                              before its consumers; and every
+                              instance that takes interrupt lines
+                              inits after the interrupt controllers
+                              (the nodes with an interrupt-controller
+                              property).  Original DT order breaks
+                              ties; a phandle cycle fails the
+                              generation with its members; an
+                              early-phase instance depending on a
                               late-phase one fails it too.  Each
                               instance's own DT_*_INIT() macro is
                               invoked where one exists (raw call for
@@ -88,6 +92,12 @@ code survives swapping a device for another compatible:
                               the board sequences the bring-up
                               itself (raw call for label-less,
                               alias-less nodes).
+
+The interrupt controllers are DT instances like any other: a
+template whose nodes carry an interrupt-controller property (the
+GIC, the PLIC) renders a struct device whose init is the controller
+driver's bring-up (drivers/intc), so dt_init_early() has the
+controller ready before the first device connects its line.
 
 Board code (system.c / main.c) picks per-instance macros when it
 needs its own ordering, dt_init_early()/dt_init_late() for the
@@ -617,23 +627,44 @@ def order_init_instances(insts):
     association (a DMA wiring the driver touches no earlier than
     its start path) merely orders conservatively -- harmless.
 
+    An interrupt controller is a provider to every instance that
+    takes an interrupt line, whether or not a phandle names it: a
+    device init connects its line, so the controller has to be up.
+    (A board whose controller needs no bring-up, the Cortex-M NVIC,
+    describes no interrupt-controller node and gets no such edge.)
+
     Kahn's algorithm with the original template/DT order preserved
-    among equally-ready instances, so the output is deterministic.
-    A cycle is a generation-time error naming its members.
+    among equally-ready instances, so the output is deterministic;
+    the interrupt controllers open the order.  A cycle is a
+    generation-time error naming its members.
     """
     by_node = {i["node_id"]: i for i in insts if i["node_id"] is not None}
     indeg = {id(i): 0 for i in insts}
     dependents = {id(i): [] for i in insts}
 
+    def edge(consumer, provider):
+        if id(consumer) == id(provider):
+            return
+        indeg[id(consumer)] += 1
+        dependents[id(provider)].append(consumer)
+
+    controllers = [i for i in insts if i.get("intc")]
     for i in insts:
         for dep in i["deps"]:
             t = by_node.get(dep)
-            if t is None or id(t) == id(i):
-                continue
-            indeg[id(i)] += 1
-            dependents[id(t)].append(i)
+            if t is not None:
+                edge(i, t)
+        if i.get("has_irqs"):
+            for t in controllers:
+                edge(i, t)
 
+    # The ready list opens with the interrupt controllers: they
+    # depend on nothing, and leaving "original order breaks ties" to
+    # decide would let an IRQ-less device that merely comes first in
+    # the tree run ahead of the controller the rest of the phase
+    # waits for.
     ready = [i for i in insts if indeg[id(i)] == 0]
+    ready.sort(key=lambda i: not i.get("intc"))
     ordered = []
     while ready:
         i = ready.pop(0)
@@ -892,6 +923,11 @@ def main():
                         "node_id": ctx.get("node_id"),
                         "deps": ctx.get("deps", []),
                         "phase": init,
+                        # Ordering facts for the phase function: an
+                        # instance that takes interrupt lines inits
+                        # after every interrupt-controller instance.
+                        "has_irqs": bool(ctx["interrupts"]),
+                        "intc": "interrupt-controller" in ctx["props"],
                     })
                 what_init = f"init {what}"
                 if init in ("manual", "early", "late"):
