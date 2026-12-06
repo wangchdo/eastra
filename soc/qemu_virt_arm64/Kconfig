@@ -9,6 +9,19 @@
 
 config SOC_QEMU_VIRT_ARM64
 	bool "QEMU virt ARM64 SoC"
+	select ARM64_TIMER_VIRT
+	select ARM64_MMU
 	help
 	  The QEMU "virt" machine (aarch64).  Provides a GIC-400, a
 	  PL011 UART, and the ARM generic timer.
+
+	  The tick runs on the virtual timer: QEMU wires that PPI (27) to
+	  the GIC, and the physical timer's (id 30) line never arrives --
+	  a kernel that arms CNTP simply never ticks.
+
+	  The port runs with the MMU and caches on (ARM64_MMU): without
+	  them RAM is Device memory, and newlib's first 16-byte memset()
+	  store to an 8-byte-aligned structure takes an alignment fault.
+	  QEMU 11 raises that fault like the hardware does -- older QEMU
+	  let it pass, which is how this board used to run without the
+	  MMU.

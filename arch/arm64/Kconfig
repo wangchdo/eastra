@@ -62,9 +62,10 @@ config ARM64_MMU
 	  Without the MMU every access at EL1 is to Device-nGnR memory:
 	  uncached, and required to be naturally aligned.  The C library
 	  assumes Normal memory (newlib's memset() writes 16 bytes at a
-	  time to any alignment) and real hardware faults on the first
-	  such call -- QEMU does not.  A board that selects this calls
-	  arm64_mmu_init() (arch/arm64/mmu.c) from eas_board_init(): RAM
+	  time to any alignment), and real hardware and QEMU 11 alike
+	  fault on the first such call; only older QEMU let it pass.  A
+	  SoC that selects this has its boards call arm64_mmu_init()
+	  (arch/arm64/mmu.c) from eas_board_init(): RAM
 	  (CONFIG_RAM_BASE, CONFIG_RAM_SIZE) then becomes Normal
 	  write-back cacheable memory and everything else Device-nGnR,
 	  with virtual equal to physical.

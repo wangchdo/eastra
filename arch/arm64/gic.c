@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
- *   SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -76,9 +76,26 @@
  * write. */
 #define GICD_ENABLE   3u
 #define GICD_CTLR_RWP (1u << 31)
-/* GICC_CTLR: Enable only -- FIQEn stays 0 so group 1 lines arrive as
- * IRQ (with FIQEn set they would be signalled as FIQ). */
-#define GICC_ENABLE   1u
+/* GICC_CTLR: the group enables (one per group at the distributor),
+ * AckCtl, and no FIQEn (bit 3) so group 1 lines arrive as IRQ rather
+ * than FIQ.  All three bits are needed, for two different controllers:
+ *
+ *   - BCM2711: a single security state.  The group registers read
+ *     zero and bit 0 alone lets every line through; the other bits
+ *     change nothing there.
+ *   - QEMU virt: the group registers take the kernel's writes, so
+ *     every line is group 1.  Without bit 1 the CPU interface is
+ *     blind -- the distributor holds the lines as pending and HPPIR
+ *     still reads 1022.  And QEMU's GIC has no security extensions,
+ *     which makes it treat the CPU interface as Secure: a pending
+ *     group 1 interrupt is then signalled, but an acknowledge without
+ *     AckCtl returns 1022 instead of its id, so the line is never
+ *     serviced and the kernel spins in the IRQ vector.
+ */
+#define GICC_ENABLE_GRP0 1u
+#define GICC_ENABLE_GRP1 2u
+#define GICC_ACK_CTL     4u
+#define GICC_ENABLE      (GICC_ENABLE_GRP0 | GICC_ENABLE_GRP1 | GICC_ACK_CTL)
 #define GIC_PMR_ALL   0xFFu
 #define GIC_RWP_SPINS 1000000u
 
@@ -202,7 +219,14 @@ void gic_pmr_set(unsigned int pmr)
 
 unsigned int gic_ack(void)
 {
-	return sys_read32(GICC_IAR) & 0x3FFu;
+	unsigned int id = sys_read32(GICC_IAR) & 0x3FFu;
+
+	/* 1023 is "nothing to acknowledge"; 1022 means a pending line the
+	 * CPU interface would not hand out (a group 1 interrupt to a read
+	 * taken as Secure without AckCtl).  Neither names an interrupt:
+	 * report both as spurious, so a caller cannot dispatch or complete
+	 * a bogus id. */
+	return (id >= 1022u) ? GIC_SPURIOUS_ID : id;
 }
 
 void gic_eoi(unsigned int id)

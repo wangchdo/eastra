@@ -40,7 +40,16 @@ config LOG_BUFFER_SIZE
 
 config LOG_THREAD_STACK
 	int "Drain thread stack in bytes"
+	default 2048 if ARM64_FP_SUPPORT
 	default 1024
+	help
+	  Stack of the thread that writes queued messages to the
+	  backend.  Its own call chain is short, but an interrupt can
+	  land on this stack at any time and leave its exception frame
+	  there until the thread runs again: 800 bytes on arm64 with
+	  ARM64_FP_SUPPORT (the frame carries the FP/SIMD registers
+	  too), hence the larger default there.  The stack guard
+	  names this thread in a panic if it is still too small.
 
 config LOG_MAX_MODULES
 	int "Maximum tracked log modules"
