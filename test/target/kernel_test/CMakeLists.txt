@@ -23,6 +23,7 @@ eas_library(eas_test_target
         test_event.c
         test_msgq.c
         test_work.c
+        test_fp.c
         heap_diag.c
     CONFIG TEST
     DEPENDS eas_shell

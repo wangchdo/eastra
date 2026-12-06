@@ -49,5 +49,6 @@ int test_mutex_run(void);
 int test_event_run(void);
 int test_msgq_run(void);
 int test_work_run(void);
+int test_fp_run(void);
 
 #endif /* TEST_TARGET_KERNEL_TEST_KERNEL_H */
