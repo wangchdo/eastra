@@ -58,7 +58,9 @@ config ARCH_RISCV_MARCH
 	  QEMU virt machine without floating point; the kernel does not use
 	  FP so the ABI is ilp32/lp64.  Newer binutils split the CSR
 	  instructions out of the base I set into the zicsr extension,
-	  hence the suffix.
+	  hence the suffix.  The port saves no FP registers across a
+	  context switch, so f, d and g must stay out of it: the build
+	  rejects them (arch/riscv/CMakeLists.txt).
 
 config ARCH_RISCV_MABI
 	string "GCC -mabi flag"
@@ -66,7 +68,10 @@ config ARCH_RISCV_MABI
 	default "lp64"  if ARCH_RISCV_XLEN_64
 	help
 	  Data model / float ABI for the toolchain.  ilp32/lp64 (soft-float)
-	  keeps the kernel free of FPU state save/restore.
+	  is the only kind this port can run: it saves no FP registers
+	  across a context switch, so the build rejects an ABI ending in
+	  f or d (arch/riscv/CMakeLists.txt).  Floating point still works
+	  through the soft-float library -- printk's %f does.
 
 source "arch/riscv/Kconfig.clint"
 source "arch/riscv/Kconfig.plic"
