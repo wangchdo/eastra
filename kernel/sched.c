@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -189,8 +189,8 @@ void ksched_tick(void)
 		if (g_current_thread == g_idle_thread)
 			g_load_idle_ticks++;
 		if (g_load_ticks >= LOAD_WINDOW_TICKS) {
-			g_load_busy_pct = ((LOAD_WINDOW_TICKS - g_load_idle_ticks)
-					   * 100u) / LOAD_WINDOW_TICKS;
+			g_load_busy_pct = ((LOAD_WINDOW_TICKS - g_load_idle_ticks) * 100u) /
+					  LOAD_WINDOW_TICKS;
 			g_load_ticks = 0;
 			g_load_idle_ticks = 0;
 		}

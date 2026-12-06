@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Host-side unit tests for the message queue API declared in
  * <eas/msgq.h>.  Follows the same testing pattern as test_sem.c:

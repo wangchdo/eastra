@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Host-side test for lib/libc/string.  Our object files (mem.c/str.c)
  * are passed on the link line ahead of libc.a, so their definitions of

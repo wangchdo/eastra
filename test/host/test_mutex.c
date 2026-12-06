@@ -1,7 +1,7 @@
 #include "test_host.h"
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Host-side unit tests for the mutex API declared in <eas/mutex.h>.
  *
