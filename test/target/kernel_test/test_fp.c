@@ -46,7 +46,12 @@ EAS_TEST_DEFINE_COUNTER();
 #define FP_WORKERS  3
 #define FP_ROUNDS   8
 
-/* v0-v31 as the compiler's inline-asm clobber list spells them. */
+/* v0-v31 as the compiler's inline-asm clobber list spells them.  fpcr is
+ * not in it: GCC allocates no system register, and rejects one as a
+ * clobber ("unknown register name").  The test changes fpcr behind the
+ * compiler's back, which is safe here because nothing between the load
+ * and the store computes in floating point: the kernel is built without
+ * those registers, and the worker's own code is all integer. */
 #define FP_CLOBBERS                                                                             \
 	"v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", \
 		"v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24",    \
@@ -87,7 +92,7 @@ static void fp_load(const struct fp_ctx *ctx)
 			 "msr fpcr, %1"
 			 :
 			 : "r"(ctx->pattern), "r"((uint64_t)ctx->fpcr)
-			 : FP_CLOBBERS, "fpcr");
+			 : FP_CLOBBERS);
 }
 
 /* seen <- q0-q31; returns fpcr as it is now. */
@@ -114,7 +119,7 @@ static uint32_t fp_store(struct fp_ctx *ctx)
 			 "mrs %0, fpcr"
 			 : "=&r"(fpcr)
 			 : "r"(ctx->seen)
-			 : FP_CLOBBERS, "fpcr");
+			 : FP_CLOBBERS);
 
 	return (uint32_t)fpcr;
 }
@@ -137,7 +142,7 @@ static void fp_worker(void *arg)
 	}
 
 	/* Leave this thread with the default rounding mode. */
-	__asm__ volatile("msr fpcr, xzr" ::: "fpcr");
+	__asm__ volatile("msr fpcr, xzr");
 
 	ctx->done = 1;
 }
