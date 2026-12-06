@@ -41,7 +41,11 @@ static void fatal_vprint(const char *fmt, va_list args)
 #else /* host unit tests */
 
 #include <stdio.h>
-#include <stdlib.h>
+
+/* The host tests put the built-in libc's headers ahead of the
+ * system's, and its <stdlib.h> declares no abort(): the host's is
+ * named here instead. */
+_Noreturn void abort(void);
 
 static void fatal_print(const char *s)
 {
