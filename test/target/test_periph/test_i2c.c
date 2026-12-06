@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
-  * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 /**
@@ -14,10 +14,10 @@
  *   - 0x50: 24Cxx EEPROM -- write one byte to address 0, ack-poll the
  *     internal write cycle, read it back and compare (AT24C02 on the
  *     Explorer board, I2C1).
- *   - 0x48: TMP105 temperature sensor (QEMU raspi4b attaches it to
- *     BSC1) -- select the temperature register and print milli-degC.
- *     Built only with CONFIG_TEST_I2C_TMP105 (default on the
- *     raspi4b boards); other boards have nothing at 0x48.
+ *   - 0x48: TMP105 temperature sensor -- select the temperature
+ *     register and print milli-degC.  Built only with
+ *     CONFIG_TEST_I2C_TMP105, for a board with one wired to the bus;
+ *     off by default, since most boards have nothing at 0x48.
  */
 
 #include <eas/config.h>
@@ -38,7 +38,7 @@
 #define ES8388_ADDR  0x10u /* ES8388 audio codec (write-only control port) */
 
 #if CONFIG_TEST_I2C_TMP105
-#define TMP105_ADDR 0x48u /* QEMU raspi4b demo sensor  */
+#define TMP105_ADDR 0x48u /* TMP105 temperature sensor */
 #endif
 
 static void scan(const struct device *dev)

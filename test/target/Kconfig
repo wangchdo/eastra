@@ -16,13 +16,15 @@ if TEST
 comment "Target tests enabled (shell commands test_*)"
 
 config TEST_I2C_TMP105
-	bool "Exercise the QEMU TMP105 sensor in the i2c command"
+	bool "Exercise a TMP105 sensor in the i2c command"
 	depends on I2C
-	default y if BOARD_QEMU_RASPI4B || BOARD_RASPI4B
 	help
-	  The TMP105 at 0x48 only exists on the raspi4b boards'
-	  QEMU runs (the launch target wires -device tmp105 to
-	  BSC1).  Keep it off elsewhere so the i2c command does
-	  not chase phantom ACKs on real hardware.
+	  The "i2c" command reads the temperature register of a TMP105 at
+	  0x48 and prints milli-degrees Celsius.  Off by default: the
+	  sensor only exists where one is wired to the bus (the former
+	  QEMU raspi4b model attached one to BSC1; a real board has
+	  nothing at 0x48 unless it is added).  Enable it only with a
+	  TMP105 on the bus at 0x48, so the scan does not chase a phantom
+	  ACK.
 
 endif
