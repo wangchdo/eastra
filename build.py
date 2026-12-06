@@ -11,7 +11,9 @@
 # actions can be selected individually or combined:
 #
 #   --full    full rebuild: wipe the build directory first, then
-#             configure and build from scratch
+#             configure and build from scratch.  The only way to
+#             build another board (or app entry) into a build tree
+#             that already holds one: without it build.py refuses
 #   --build   incremental build: (re)configure and build without
 #             wiping, so only changed inputs rebuild
 #   --run     run the image: boot it under QEMU (qemu/ boards) or
@@ -52,6 +54,7 @@
 # QEMU/flash exited non-zero).
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -163,6 +166,52 @@ def run(cmd):
     subprocess.run([str(c) for c in cmd], cwd=REPO_ROOT, check=True)
 
 
+def config_mismatch(build_dir, board, app_dir):
+    """Why build_dir cannot be (re)configured for this board and entry,
+    or None when it can.
+
+    A build tree holds exactly one configuration.  Re-configuring it
+    for another board keeps the old Kconfig .config (so the new
+    board's defaults never apply) and the old generated-file lists,
+    and neither cmake nor ninja then says what is wrong.  Only
+    --full (a wiped tree) switches board or entry; anything else
+    stops with what the tree holds and the way out.
+    """
+    cache = build_dir / "CMakeCache.txt"
+    if not cache.is_file():
+        return None
+    found = {}
+    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+        for key in ("BOARD", "CMAKE_HOME_DIRECTORY"):
+            if line.startswith(key + ":") or line.startswith(key + "="):
+                found[key] = line.split("=", 1)[1]
+
+    # What the tree holds, and what was asked for -- in the same
+    # order, for the message.
+    def same_dir(a, b):
+        return (a is not None
+                and os.path.normcase(os.path.realpath(a))
+                == os.path.normcase(os.path.realpath(b)))
+
+    cached_board = found.get("BOARD")
+    cached_entry = found.get("CMAKE_HOME_DIRECTORY")
+    entry = app_dir if app_dir is not None else REPO_ROOT
+    holds, asked = [], []
+    if cached_board != board:
+        holds.append(cached_board or "no board")
+        asked.append(board)
+    if not same_dir(cached_entry, entry):
+        holds.append(f"entry {cached_entry}")
+        asked.append(f"entry {entry}")
+    if not holds:
+        return None
+    shown = (build_dir.relative_to(REPO_ROOT) if build_dir.is_relative_to(REPO_ROOT)
+             else build_dir)
+    return (f"{shown} is configured for {'; '.join(holds)}, not for "
+            f"{'; '.join(asked)}. Build that with --full, which starts "
+            f"from a clean tree")
+
+
 def main():
     parser = build_parser()
     ns = parser.parse_args()
@@ -221,6 +270,11 @@ def main():
         build_dir = REPO_ROOT / "build" / app_dir.name
     else:
         build_dir = REPO_ROOT / "build" / board.replace("/", "_")
+
+    if "--full" not in opts:
+        why = config_mismatch(build_dir, board, app_dir)
+        if why:
+            fail(why)
 
     if "--full" in opts or "--build" in opts:
         if "--full" in opts:
