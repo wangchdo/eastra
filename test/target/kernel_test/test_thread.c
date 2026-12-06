@@ -177,7 +177,7 @@ static void test_priority_ordering(void)
  */
 
 static struct eas_thread lc_thread;
-static char lc_stack[1024];
+static char lc_stack[TEST_STACK_SMALL];
 
 /* ---- explicit exit ------------------------------------------------------ */
 

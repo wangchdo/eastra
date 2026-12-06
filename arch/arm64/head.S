@@ -33,6 +33,7 @@
  */
 
 #include "arm64_context.h"
+#include <eas/config.h> /* CONFIG_ARM64_FP_SUPPORT */
 
     .section .text.boot
     .global _start
@@ -60,6 +61,17 @@ _start:
 	b.eq 1f
 	cmp x0, #0x8
 	b.eq 2f
+#ifdef CONFIG_ARM64_FP_SUPPORT
+	/* The vector saves the FP/SIMD registers from its first
+	 * instruction, and the reset CPACR_EL1 traps every access to
+	 * them: let the kernel use them before that vector can be taken.
+	 * el1_init repeats this for the EL2/EL3 entry paths, which reach
+	 * it with everything masked. */
+	mrs x0, cpacr_el1
+	orr x0, x0, #(0x3 << 20)
+	msr cpacr_el1, x0
+	isb
+#endif
 	/* Already at EL1: install the EL1 vector and continue. */
 	ldr x0, =g_trap_vector
 	msr vbar_el1, x0
@@ -93,14 +105,24 @@ el1_init:
 	ldr x0, =g_trap_vector
 	msr vbar_el1, x0
 
+#ifdef CONFIG_ARM64_FP_SUPPORT
 	/* Allow FP/SIMD access at EL1 (CPACR_EL1.FPEN = no trap): the
-	 * kernel builds without -mgeneral-regs-only (printk %f uses
-	 * double arithmetic), and the reset FPEN traps every FP
-	 * instruction. */
+	 * reset value traps every FP/SIMD instruction, and the image uses
+	 * those registers -- floating point, but also the SIMD copies and
+	 * fills the compiler and newlib generate for integer work.  The
+	 * exception frame preserves them (vector.S), and it does so from
+	 * the first exception on: this must precede eas_boot(). */
 	mrs x0, cpacr_el1
 	orr x0, x0, #(0x3 << 20)
 	msr cpacr_el1, x0
 	isb
+#else
+	/* FP/SIMD access stays trapped at EL1 (CPACR_EL1.FPEN keeps its
+	 * reset value 0): nothing preserves those registers, so the image
+	 * is compiled without them (ARM64_FP_SUPPORT).  A prebuilt library
+	 * that uses one anyway faults on its first such instruction
+	 * instead of corrupting a context -- see the hint in trap.c. */
+#endif
 
 	/* Boot / ISR stack. */
 	ldr x0, =__isr_stack_top__
@@ -180,8 +202,9 @@ drop_to_el1:
 	msr hcr_el2, x0
 	isb
 	/* CPTR_EL2: no trap on any EL1 coprocessor access -- the
-	 * FP/SIMD ones included; CPACR_EL1 (set in el1_init) is what
-	 * enables their use -- and none on trace accesses either. */
+	 * FP/SIMD ones included; CPACR_EL1 (set in el1_init when
+	 * ARM64_FP_SUPPORT is on) is what lets the kernel use them --
+	 * and none on trace accesses either. */
 	mov x0, #0x33ff
 	msr cptr_el2, x0
 	/* Virtual counter = physical counter. */

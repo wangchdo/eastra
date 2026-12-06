@@ -67,6 +67,7 @@
 
 /** ESR_EL1: exception class (EC) in bits [31:26]. */
 #define ARM64_ESR_EC(esr)    (((esr) >> 26) & 0x3Fu)
+#define ARM64_EC_UNKNOWN     0x00u
 #define ARM64_EC_SVC_AARCH64 0x15u
 
 #endif /* ARM64_SYSREG_H */

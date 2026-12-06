@@ -15,7 +15,10 @@ extern "C" {
 /**
  * @brief Kernel formatted output (printf subset).
  *
- * Supported conversions: d/i, u, x, X, o, c, s, p, %%, f/F, e/E, g/G.
+ * Supported conversions: d/i, u, x, X, o, c, s, p, %%, and -- with
+ * CONFIG_PRINTK_FLOAT (the default) -- f/F, e/E, g/G.  Without it a
+ * float conversion is printed verbatim and its argument is not
+ * consumed.
  * Length modifiers: l, ll, h, hh, z, j, t (L accepted as l for floats).
  * Flags: '-' (left align), '0' (zero pad), '+' (force sign),
  *        ' ' (space for positive), '#' (alternate form).

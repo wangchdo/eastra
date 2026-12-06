@@ -26,6 +26,18 @@
  */
 #include "test_assert.h"
 
+#include <eas/config.h>
+
+/* Stack for a test worker with a short call chain.  A thread must keep
+ * room for one exception frame below its own frames, and on arm64
+ * that frame carries the FP/SIMD registers too (ARM64_FP_SUPPORT):
+ * 800 bytes, against a few dozen on the Cortex-M and RISC-V ports. */
+#ifdef CONFIG_ARCH_ARM64
+#define TEST_STACK_SMALL 2048
+#else
+#define TEST_STACK_SMALL 1024
+#endif
+
 /* One per test_*.c file.  Prints its own "[test_<suite>] running..."
  * header and per-check lines; resets its counter on entry and returns
  * the number of failures seen in this suite. */

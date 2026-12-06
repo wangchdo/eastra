@@ -6,6 +6,7 @@
 #include <eas/sys/printk.h>
 #include <eas/arch.h>
 #include <eas/console.h>
+#include <eas/config.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -283,6 +284,12 @@ static void emit_hex_prefix(bool upper)
 	emit_char(upper ? 'X' : 'x');
 }
 
+/* The double formatter is arithmetic on the FP/SIMD registers, which
+ * an image built without them (arm64 without ARM64_FP_SUPPORT) does
+ * not have: it is left out there, and the float conversions fall
+ * through to the verbatim default in vprintk(). */
+#ifdef CONFIG_PRINTK_FLOAT
+
 /* ---- floating-point ----------------------------------------------------- */
 
 /*
@@ -521,6 +528,8 @@ static void emit_double(double v, char conv, const struct fmt_spec *s)
 	}
 }
 
+#endif /* CONFIG_PRINTK_FLOAT */
+
 /* ---- vprintk / printk --------------------------------------------------- */
 
 void vprintk(const char *format, va_list args)
@@ -608,6 +617,7 @@ void vprintk(const char *format, va_list args)
 				emit_string(str, s.width, s.left_align, s.precision);
 				break;
 			}
+#ifdef CONFIG_PRINTK_FLOAT
 			case 'f':
 			case 'F':
 			case 'e':
@@ -621,6 +631,7 @@ void vprintk(const char *format, va_list args)
 				emit_double(d, s.conv, &s);
 				break;
 			}
+#endif
 			case '\0':
 				/* trailing '%' with no conversion char */
 				emit_char('%');

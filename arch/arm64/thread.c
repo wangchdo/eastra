@@ -11,7 +11,9 @@
  * first context restore lands in the entry trampoline.
  *
  * The initial frame matches the regular exception frame layout (see
- * arm64_context.h): x0..x30, elr_el1, spsr_el1.  Only elr, x0 and
+ * arm64_context.h): x0..x30, elr_el1, spsr_el1 -- and, with
+ * ARM64_FP_SUPPORT, the FP/SIMD state, zeroed like the rest: an fpcr
+ * of 0 rounds to nearest and traps nothing.  Only elr, x0 and
  * x19 carry meaningful values; everything else is zeroed for
  * debuggability.
  */

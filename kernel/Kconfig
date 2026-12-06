@@ -31,10 +31,14 @@ config THREAD_NAME_SIZE
 
 config IDLE_STACK_SIZE
 	int "Idle thread stack size in bytes"
+	default 2048 if ARM64_FP_SUPPORT
 	default 1024
 	help
 	  Stack for the idle thread. Only runs arch_cpu_idle() and a
-	  yield, so it can be small.
+	  yield, so it can be small -- but each of its yields parks an
+	  exception frame on the stack until the idle thread runs again,
+	  and with ARM64_FP_SUPPORT that frame carries the FP/SIMD
+	  registers too (800 bytes instead of 272).
 
 config MAIN_STACK_SIZE
 	int "Main thread stack size in bytes"
@@ -154,11 +158,14 @@ if WORKQUEUE
 
 config WORKQUEUE_STACK_SIZE
 	int "Workqueue thread stack size in bytes"
+	default 4096 if ARM64_FP_SUPPORT
 	default 2048
 	help
 	  Stack for the workqueue thread.  Sizing depends on the
 	  deepest call chain of the work callbacks registered by
-	  drivers and applications.
+	  drivers and applications.  Every exception frame the thread
+	  holds while it blocks is 800 bytes instead of 272 with
+	  ARM64_FP_SUPPORT, hence the larger default there.
 
 config WORKQUEUE_THREAD_PRIORITY
 	int "Workqueue thread priority"

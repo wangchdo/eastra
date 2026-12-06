@@ -14,9 +14,35 @@ config ARCH_ARM64_MARCH
 	string "GCC -march flag"
 	default "armv8-a"
 	help
-	  Base architecture for the build.  FP/SIMD is not forbidden: the
-	  toolchain file adds no -mgeneral-regs-only, because printk's %f
-	  and a few drivers use floating point.
+	  Base architecture for the build.  FP/SIMD is allowed for the
+	  image as a whole -- whether it is used is decided by
+	  ARM64_FP_SUPPORT -- while kernel/ and arch/arm64 are always
+	  compiled without those registers (arch/arm64/CMakeLists.txt).
+
+config ARM64_FP_SUPPORT
+	bool "Let the image use the FP/SIMD registers"
+	default y
+	help
+	  Floating-point code needs the FP/SIMD registers, and so does
+	  integer code with no float in it at all: the compiler turns
+	  wide struct copies into loads and stores of q registers, and
+	  newlib's memset() and strlen() keep working data in v0.  They
+	  are per-thread state, so every exception then saves q0-q31,
+	  fpsr and fpcr into the frame on the interrupted stack, and the
+	  exit path restores those of the thread it returns to.
+
+	  That is 528 more bytes per exception frame, 800 in all: every
+	  thread stack needs room for one below its own call frames (the
+	  idle and workqueue defaults grow accordingly).
+
+	  Disable this only for an image in which no code at all uses
+	  those registers.  The build enforces it: all C code is compiled
+	  with -mgeneral-regs-only, so a floating-point type will not
+	  compile; printk loses %f, %e and %g; and FP/SIMD access stays
+	  trapped at EL1, so a prebuilt library that uses the registers
+	  anyway -- the toolchain's newlib does, select the built-in libc
+	  instead -- stops the board with an undefined-instruction
+	  exception on its first such call rather than corrupting memory.
 
 config ARM64_TIMER_VIRT
 	bool "Use the virtual timer (CNTV) as the tick source"

@@ -6,3 +6,4 @@
 
 source "lib/heap/Kconfig"
 source "lib/libc/Kconfig"
+source "lib/utils/Kconfig"

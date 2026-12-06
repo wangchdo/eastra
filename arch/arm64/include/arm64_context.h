@@ -15,8 +15,8 @@
  *
  * The frame, growing down from the top:
  *
- *   high addr  +-------------------+
- *   (top)      | x0  .. x1         |  x0..x29 stored as stp pairs,
+ *   low addr   +-------------------+  <- sp saved in thread->sp
+ *   (sp)       | x0  .. x1         |  x0..x29 stored as stp pairs,
  *              | x2  .. x3         |  x30 (LR) and elr/spsr_el1
  *              | ...               |  slots follow
  *              | x28 .. x29        |
@@ -24,7 +24,18 @@
  *              | elr_el1           |  (return PC for eret)
  *              | spsr_el1          |  (return state for eret)
  *              | (pad)             |  keeps the size a multiple of 16
- *   low addr   +-------------------+  <- sp saved in thread->sp
+ *              | fpsr, fpcr        |  FP/SIMD state of the interrupted
+ *              | q0 .. q31         |  context: with ARM64_FP_SUPPORT
+ *   high addr  +-------------------+  only, 528 more bytes
+ *
+ * With ARM64_FP_SUPPORT the image may use the FP/SIMD registers --
+ * floating point, but also the SIMD copies and fills the compiler and
+ * newlib generate for plain integer work -- so they are per-thread
+ * state like the general registers: every exception saves them into
+ * the frame of the context it interrupted, and the exit path restores
+ * those of the thread it returns to.  Without it nothing in the image
+ * uses them (the build enforces that, see ARM64_FP_SUPPORT) and the
+ * frame ends at the pad.
  *
  * The initial frame of a fresh thread is laid out the same way so the
  * first restore path works without special cases: elr points at the
@@ -34,6 +45,11 @@
 
 #ifndef ARM64_CONTEXT_H
 #define ARM64_CONTEXT_H
+
+/* The frame size depends on CONFIG_ARM64_FP_SUPPORT, and the assembly
+ * files include this header before anything else: bring the
+ * configuration in here rather than rely on the includer's order. */
+#include <eas/config.h>
 
 /* Number of general registers spilled: x0..x30 = 31 */
 #define ARM64_NGPR 31
@@ -57,10 +73,24 @@
 #define ARM64_TF_X30  (30 * 8)
 #define ARM64_TF_ELR  (31 * 8)
 #define ARM64_TF_SPSR (32 * 8)
-/* The trailing pad slot keeps the frame a multiple of 16 bytes so the
- * sp below the frame stays ABI-aligned (AArch64 requires 16-byte sp
- * alignment, including while the C dispatcher runs on top of it). */
+/* Slot 33 is the pad that keeps the frame a multiple of 16 bytes so
+ * the sp below the frame stays ABI-aligned (AArch64 requires 16-byte
+ * sp alignment, including while the C dispatcher runs on top of it). */
+#ifdef CONFIG_ARM64_FP_SUPPORT
+
+/* FP/SIMD state, above the general registers so that their offsets
+ * are the same in both configurations.  q0 starts a whole 16 bytes
+ * in: the stp q pairs that fill this area need 16-byte alignment. */
+#define ARM64_TF_FPSR (34 * 8)
+#define ARM64_TF_FPCR (35 * 8)
+#define ARM64_TF_FP   (36 * 8)
+#define ARM64_TF_SIZE (ARM64_TF_FP + 32 * 16) /* 800 */
+
+#else
+
 #define ARM64_TF_SIZE (34 * 8)
+
+#endif
 
 /* Byte offset of the sp field within struct eas_thread -- the frame
  * is stored below the interrupted sp, and the assembly trap entry
@@ -76,6 +106,11 @@
 
 _Static_assert(offsetof(struct eas_thread, sp) == EAS_THREAD_SP_OFFSET,
 	       "eas_thread.sp offset mismatch -- update EAS_THREAD_SP_OFFSET in arm64_context.h");
+
+/* The frame is subtracted from the interrupted sp in one go: if its
+ * size ever stopped being a multiple of 16, every dispatcher would
+ * run on a misaligned stack. */
+_Static_assert(ARM64_TF_SIZE % 16 == 0, "exception frame must keep the sp 16-byte aligned");
 
 /**
  * @brief Entry trampoline reached by the first context restore.

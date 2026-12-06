@@ -12,8 +12,9 @@
 # freestanding image the same way.
 #
 # Loaded by project() -- must not create targets.  Arch flags are
-# fixed for the port: ARMv8-A, with FP/SIMD allowed (see the note at
-# -march below for why there is no -mgeneral-regs-only).
+# fixed for the port: ARMv8-A, with the FP/SIMD registers allowed
+# unless ARM64_FP_SUPPORT is off (see the note at the end of this
+# file).
 
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
@@ -53,8 +54,15 @@ set(CMAKE_LINK_LIBRARY_USING_WHOLE_ARCHIVE
     "LINKER:--no-whole-archive")
 set(CMAKE_LINK_LIBRARY_USING_WHOLE_ARCHIVE_SUPPORTED TRUE)
 
-# No -mgeneral-regs-only: printk.c implements %f with double
-# arithmetic (thread context only; ISRs never touch FP state).
+# -mgeneral-regs-only keeps compiled code off the FP/SIMD registers.
+# The image as a whole gets it only when ARM64_FP_SUPPORT is off:
+# nothing then preserves those registers across a context switch.
+# kernel/ and arch/arm64 always get it, per target
+# (arch/arm64/CMakeLists.txt).
+if(NOT CONFIG_ARM64_FP_SUPPORT)
+    list(APPEND EAS_ARCH_CFLAGS -mgeneral-regs-only)
+endif()
+
 #
 # -fno-pie / -no-pie: distro cross-gcc defaults to PIE, which directs
 # address-taken symbol accesses through the GOT and would need a

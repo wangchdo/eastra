@@ -138,6 +138,16 @@ void arm64_trap_handler(unsigned long *frame)
 	puts_console("unknown trap: ");
 	print_hex(esr);
 	putc_console('\n');
+#ifndef CONFIG_ARM64_FP_SUPPORT
+	/* FP/SIMD access stays trapped (head.S) in this configuration:
+	 * the first instruction of a prebuilt library that uses those
+	 * registers lands here. */
+	if (ec == ARM64_EC_UNKNOWN) {
+		puts_console("undefined instruction: FP/SIMD use is off "
+			     "(CONFIG_ARM64_FP_SUPPORT); a prebuilt library -- newlib's "
+			     "memset() and strlen() do -- needs it, or the built-in libc\n");
+	}
+#endif
 	print_fault_and_park(frame, ec);
 }
 

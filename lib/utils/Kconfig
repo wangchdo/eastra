@@ -1,0 +1,15 @@
+#
+# Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+#
+
+config PRINTK_FLOAT
+	bool
+	default y
+	depends on !ARCH_ARM64 || ARM64_FP_SUPPORT
+	help
+	  printk's %f, %e and %g conversions are computed in double
+	  arithmetic, so they need an image that is allowed to use the
+	  FP/SIMD registers.  Where it is not -- arm64 without
+	  ARM64_FP_SUPPORT -- the conversions are left out of printk: a
+	  float conversion is then printed verbatim and its argument is
+	  not consumed.

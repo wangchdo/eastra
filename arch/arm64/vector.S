@@ -17,6 +17,12 @@
  * frame already on the interrupted stack and no registers still
  * live.
  *
+ * The general registers go into the frame inside the slot; with
+ * ARM64_FP_SUPPORT the FP/SIMD registers follow in
+ * enter_exception_common -- a slot's 128 bytes cannot hold both --
+ * still before any C code runs, so any code in the image may use
+ * those registers (see arm64_context.h).
+ *
  * Each class handler then switches to the dedicated ISR stack (saving
  * the interrupted sp across the C call, NuttX style: pass it in x0 and
  * receive the (possibly switched) frame back in x0) and calls its C
@@ -54,12 +60,14 @@
     .type g_trap_vector, @function
 
 /**
- * Save the full register set below the interrupted sp.  Like the
- * NuttX arm64_enter_exception macro this is small enough to be
- * inlined into each 128-byte vector slot.  Scratch registers x0/x1
- * are consumed for ELR/SPSR (they are re-saved from the frame).
- * The frame size is a multiple of 16 so the interrupted (ABI-aligned)
- * sp stays aligned while the C dispatcher runs.
+ * Save the general registers below the interrupted sp, reserving the
+ * whole frame.  Like the NuttX arm64_enter_exception macro this is
+ * small enough to be inlined into each 128-byte vector slot.  Scratch
+ * registers x0/x1 are consumed for ELR/SPSR (they are re-saved from
+ * the frame).  With ARM64_FP_SUPPORT the frame also reserves room for
+ * the FP/SIMD registers; enter_exception_common fills that in.  The
+ * frame size is a multiple of 16 so the interrupted (ABI-aligned) sp
+ * stays aligned while the C dispatcher runs.
  */
     .macro save_exception_frame xreg0, xreg1
 	sub sp, sp, #ARM64_TF_SIZE
@@ -126,9 +134,11 @@ g_trap_vector:
  * Shared prologue for all exception classes: bump the ISR nesting
  * depth, switch to the dedicated ISR stack (staying put while still
  * booting on it -- g_current_thread == NULL -- or when already
- * nested) and call the C dispatcher with the frame pointer.  The
- * interrupted sp (frame base) is carried in x19 -- callee-saved, and
- * already spilled to the frame -- so it survives the C call.
+ * nested) and call the C dispatcher with the frame pointer.  With
+ * ARM64_FP_SUPPORT the FP/SIMD registers are saved into the frame
+ * first.  The interrupted sp (frame base) is carried in x19 --
+ * callee-saved, and already spilled to the frame -- so it survives
+ * the C call.
  */
     .macro enter_exception_common handler
 	ldr x20, =g_isr_nest_count
@@ -137,6 +147,34 @@ g_trap_vector:
 	str w21, [x20]
 
 	mov x19, sp
+
+#ifdef CONFIG_ARM64_FP_SUPPORT
+	/* The FP/SIMD registers of the interrupted context go into its
+	 * frame, on the stack that was interrupted: sp still points
+	 * there, so this has to come before the switch to the ISR stack.
+	 * x0/x1 are free (the frame holds the real ones).  A nested
+	 * exception takes the same path and thereby saves what the outer
+	 * handler had in them. */
+	stp	q0, q1, [sp, #ARM64_TF_FP]
+	stp	q2, q3, [sp, #ARM64_TF_FP + 32]
+	stp	q4, q5, [sp, #ARM64_TF_FP + 64]
+	stp	q6, q7, [sp, #ARM64_TF_FP + 96]
+	stp	q8, q9, [sp, #ARM64_TF_FP + 128]
+	stp	q10, q11, [sp, #ARM64_TF_FP + 160]
+	stp	q12, q13, [sp, #ARM64_TF_FP + 192]
+	stp	q14, q15, [sp, #ARM64_TF_FP + 224]
+	stp	q16, q17, [sp, #ARM64_TF_FP + 256]
+	stp	q18, q19, [sp, #ARM64_TF_FP + 288]
+	stp	q20, q21, [sp, #ARM64_TF_FP + 320]
+	stp	q22, q23, [sp, #ARM64_TF_FP + 352]
+	stp	q24, q25, [sp, #ARM64_TF_FP + 384]
+	stp	q26, q27, [sp, #ARM64_TF_FP + 416]
+	stp	q28, q29, [sp, #ARM64_TF_FP + 448]
+	stp	q30, q31, [sp, #ARM64_TF_FP + 480]
+	mrs	x0, fpsr
+	mrs	x1, fpcr
+	stp	x0, x1, [sp, #ARM64_TF_FPSR]
+#endif
 
 	cmp w21, #1
 	b.hi 5f /* nested: already on the ISR stack */
@@ -219,6 +257,31 @@ arm64_exception_exit:
 	dsb sy
 	isb 
 8:
+#ifdef CONFIG_ARM64_FP_SUPPORT
+	/* The FP/SIMD state of the context being returned to: its frame
+	 * is the one sp points at, switched or not.  No C code runs past
+	 * this point, so nothing can clobber the registers again before
+	 * eret; x21/x22 are scratch until they are reloaded below. */
+	ldp	q0, q1, [sp, #ARM64_TF_FP]
+	ldp	q2, q3, [sp, #ARM64_TF_FP + 32]
+	ldp	q4, q5, [sp, #ARM64_TF_FP + 64]
+	ldp	q6, q7, [sp, #ARM64_TF_FP + 96]
+	ldp	q8, q9, [sp, #ARM64_TF_FP + 128]
+	ldp	q10, q11, [sp, #ARM64_TF_FP + 160]
+	ldp	q12, q13, [sp, #ARM64_TF_FP + 192]
+	ldp	q14, q15, [sp, #ARM64_TF_FP + 224]
+	ldp	q16, q17, [sp, #ARM64_TF_FP + 256]
+	ldp	q18, q19, [sp, #ARM64_TF_FP + 288]
+	ldp	q20, q21, [sp, #ARM64_TF_FP + 320]
+	ldp	q22, q23, [sp, #ARM64_TF_FP + 352]
+	ldp	q24, q25, [sp, #ARM64_TF_FP + 384]
+	ldp	q26, q27, [sp, #ARM64_TF_FP + 416]
+	ldp	q28, q29, [sp, #ARM64_TF_FP + 448]
+	ldp	q30, q31, [sp, #ARM64_TF_FP + 480]
+	ldp	x21, x22, [sp, #ARM64_TF_FPSR]
+	msr	fpsr, x21
+	msr	fpcr, x22
+#endif
 	/* Stage ELR/SPSR first: x21/x22 are scratch here. */
 	ldp x21, x22, [sp, #ARM64_TF_ELR]
 	msr elr_el1, x21

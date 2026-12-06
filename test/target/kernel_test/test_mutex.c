@@ -229,7 +229,7 @@ static void test_priority_inheritance(void)
 static struct eas_mutex edeadlk_other;
 static struct eas_mutex edeadlk_self;
 static struct eas_thread edeadlk_thread;
-static char edeadlk_stack[1024];
+static char edeadlk_stack[TEST_STACK_SMALL];
 static volatile int edeadlk_holding;
 
 static void edeadlk_worker(void *arg)
