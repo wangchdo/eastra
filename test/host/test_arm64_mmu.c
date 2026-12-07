@@ -96,9 +96,9 @@ static void expect_programmed(void)
 	assert(strcmp(written_name[1], "ttbr1_el1") == 0);
 	assert(written_value[1] == written_value[0]);
 
-	/* Attribute 0: Device-nGnR.  Attribute 1: Normal, write-back. */
+	/* Attribute 0: Device-nGnRnE.  Attribute 1: Normal, write-back. */
 	assert(strcmp(written_name[2], "mair_el1") == 0);
-	assert(written_value[2] == 0xff08ULL);
+	assert(written_value[2] == 0xff00ULL);
 
 	/* 4 KB granule for both regimes, 39-bit virtual addresses, 40-bit
 	 * physical, cacheable table walks. */

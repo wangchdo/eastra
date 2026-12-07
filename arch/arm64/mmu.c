@@ -7,7 +7,7 @@
  * @file
  * @brief ARM64 MMU: one identity mapping, RAM cacheable, the rest Device
  *
- * Without the MMU every access at EL1 is to Device-nGnR memory: uncached,
+ * Without the MMU every access at EL1 is to Device-nGnRnE memory: uncached,
  * and required to be naturally aligned.  That is fine for the first
  * instructions and tolerable under QEMU, which does not check alignment
  * -- and wrong for real hardware.  The C library assumes Normal memory
@@ -22,7 +22,7 @@
  *                                              cacheable, executable
  *                                              (rounded out to the 2 MB
  *                                              blocks that touch it)
- *   everything else, 0 .. 512 GB               Device-nGnR, execute never
+ *   everything else, 0 .. 512 GB               Device-nGnRnE, execute never
  *
  * Virtual equals physical throughout, and addresses above 512 GB fault.
  * The tables cover 39 bits of virtual address with a level-1 table of
@@ -30,6 +30,14 @@
  * slot with RAM points at a level-2 table of 2 MB blocks.  Every thread
  * shares this one address space, so a context switch never touches
  * TTBR0_EL1.
+ *
+ * Device-nGnRnE, not Device-nGnRE: a posted write is not a done write.
+ * On the BCM2711 two writes to the GIC-400 sent back to back lose the
+ * second one, and arch_irq_connect() writes a line's priority and then
+ * its enable -- the Raspberry Pi 4B lost its tick exactly so.  Zephyr,
+ * NuttX and Linux give the controller nGnRnE there too.  Each access
+ * now pays the trip to the device and back, which is next to nothing
+ * compared with what the device does with it.
  *
  * A board selects ARM64_MMU and calls arm64_mmu_init() from
  * eas_board_init(), after whatever it has to do before RAM becomes
@@ -83,10 +91,10 @@ _Static_assert(CONFIG_RAM_SIZE > 0 && RAM_END <= (uint64_t)L1_SLOTS * GB,
 
 /* MAIR attribute indices.  AP is left at 0 in the descriptors: no
  * access at EL0, read/write at EL1. */
-#define ATTR_DEVICE 0u /* Device-nGnR */
+#define ATTR_DEVICE 0u /* Device-nGnRnE: see the head of the file */
 #define ATTR_NORMAL 1u /* Normal, write-back, read/write-allocate */
 
-#define MAIR_VALUE (((uint64_t)0x08 << (8u * ATTR_DEVICE)) | ((uint64_t)0xff << (8u * ATTR_NORMAL)))
+#define MAIR_VALUE (((uint64_t)0x00 << (8u * ATTR_DEVICE)) | ((uint64_t)0xff << (8u * ATTR_NORMAL)))
 
 /* TCR_EL1: 4 KB granule on both translation regimes, 39-bit virtual
  * addresses (hence the level-1 start), 40-bit physical addresses, and
