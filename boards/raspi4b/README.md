@@ -10,9 +10,9 @@ is the whole observation surface.
 > console works both ways (`help` answers), the firmware's mailbox
 > reports the RAM grant, the MMU and caches come on, the 1 kHz tick
 > beats at exactly 1000 ticks per second, the scheduler sleeps and
-> wakes, the shell prints its prompt, `heap` validates the 992 MB
+> wakes, the shell prints its prompt, `heap` validates the 969039 KB
 > heap, and `test_kernel` passes every suite it carries (thread, sem,
-> mm, sched, mutex, event, msgq, work).  The rest of this file is the
+> mm, sched, mutex, event, msgq, work, fp).  The rest of this file is the
 > bring-up record and checklist -- update it as the board talks back.
 >
 > What *is* verified on this board is the boot layout: the same two
@@ -90,13 +90,16 @@ verified here.
 The kernel runs with the **MMU and caches on** (`SOC_BCM2711` selects
 `ARM64_MMU`; the board hook calls `arm64_mmu_init()` once the
 firmware mailbox has been used): RAM is Normal write-back memory,
-everything else Device-nGnR, virtual equal to physical.  Without it
-RAM is alignment-checked Device memory, and newlib's first 16-byte
-`memset()` store to an 8-byte-aligned structure faults -- which is
-how the first boot on hardware ended.  The table-building and the
-enable sequence are covered by the host tests
-`test_arm64_mmu_{pi,virt,split}` (`test/host`), one build per memory
-layout.
+everything else Device-nGnRnE, virtual equal to physical.  Strictly
+ordered on purpose: as Device-nGnRE the BCM2711 loses the second of
+two writes to the GIC sent back to back, and `arch_irq_connect()`
+writes a line's priority and then its enable -- the tick was lost
+exactly so.  Without the MMU RAM is alignment-checked Device memory,
+and newlib's first 16-byte `memset()` store to an 8-byte-aligned
+structure faults -- which is how the first boot on hardware ended.
+The table-building and the enable sequence are covered by the host
+tests `test_arm64_mmu_{pi,virt,split}` (`test/host`), one build per
+memory layout.
 
 RAM: the board under bring-up is a 4 GB model (`free` shows 3.7 GiB,
 revision `c03115`), but eastra does not use the chip's RAM size.
@@ -196,7 +199,7 @@ Power on with the card in (and no USB disk).  In order:
     [eastra] main_entry... (raspi4b)
 
     [hello] eastra says hello
-    [hello] RAM at 0x80000, kernel heap 969055 KB; tick 1000 Hz
+    [hello] RAM at 0x80000, kernel heap 969039 KB; tick 1000 Hz
     $ [hello] beat 1/3: tick 1010
     [hello] beat 2/3: tick 2010
     [hello] beat 3/3: tick 3010
@@ -213,7 +216,7 @@ Power on with the card in (and no USB disk).  In order:
 | `Raspberry Pi 4 Model B boot`, then no `main_entry` | something after the console hung: an EARLY entry of prio 2-3 (`mmu_report`, `board_report`) or `eas_boot()`'s kernel init | which line is missing says which; `kernel/init.c` |
 | `raspi4b: VideoCore mailbox gave no answer` | the mailbox exchange timed out | its waits are bounded, so the boot goes on with the RAM size unverified: the property-channel exchange in `system.c` |
 | `generic timer counter is not running` | the counter is halted | the counter's own enable (CNTCR); a board-hook job |
-| `[hello]` banner, no beats | **console works, tick does not**: the first one-second sleep never returns | CNTHCTL access at EL1 (`head.S`), the timer PPI 27's connect in `arch_timer_init()` (`arch/arm64/timer.c`) |
+| `[hello]` banner, no beats | **console works, tick does not**: the first one-second sleep never returns | CNTHCTL access at EL1 (`head.S`), the timer PPI 27's connect in `arch_timer_init()` (`arch/arm64/timer.c`); devices must be Device-nGnRnE in `arch/arm64/mmu.c` -- as Device-nGnRE the enable write that follows the priority write is lost on this SoC |
 | fewer beats than the three configured | the tick fired once and did not re-arm | `arch_timer_rearm()` |
 | all three beats, but the rate line is far from 1000 ticks per beat | the tick runs at the wrong rate | CNTFRQ as the board hook prints it, `arch_timer_init()` |
 | the beats and the `$ ` prompt, but no reply to `help` | RX path: pin mux, adapter TX, stale FIFO | wiring, `uart_pl011` RX |
