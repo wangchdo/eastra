@@ -37,7 +37,11 @@
  * configure, enable -- and wait for the distributor wherever it
  * reports a pending write.  The group write is attempted and relied
  * on nowhere: on the BCM2711 it is ignored, the group register reads
- * zero, and the timer line is delivered all the same.
+ * zero, and the timer line is delivered all the same.  There, too,
+ * two writes sent back to back lose the second one: the kernel's
+ * devices are Device-nGnRnE for that reason (arch/arm64/mmu.c), so
+ * that the priority and enable writes of one arch_irq_connect()
+ * both arrive.
  *
  * gic_report() then prints what the controller says about itself --
  * its size -- once a console exists to print it on.
@@ -90,9 +94,10 @@ uintptr_t gic_v2_cpu_base;
  * AckCtl, and no FIQEn (bit 3) so group 1 lines arrive as IRQ rather
  * than FIQ.  All three bits are needed, for two different controllers:
  *
- *   - BCM2711: a single security state.  The group registers read
- *     zero and bit 0 alone lets every line through; the other bits
- *     change nothing there.
+ *   - BCM2711: the kernel runs non-secure on a controller that has
+ *     the security extensions (GICD_TYPER reads 0xfc67 there).  Bit
+ *     0 is the only one of the three that is the kernel's to set; the
+ *     other two read back as zero, as does bit 1 of GICD_CTLR.
  *   - QEMU virt: the group registers take the kernel's writes, so
  *     every line is group 1.  Without bit 1 the CPU interface is
  *     blind -- the distributor holds the lines as pending and HPPIR
