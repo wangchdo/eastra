@@ -230,8 +230,25 @@ static void test_mixed_sizes(void)
 	enum {
 		N = 16
 	};
+	/* Every block at once, then each odd one grown twofold beside
+	 * its old copy: about 24 KB at the peak.  A board can hand the
+	 * kernel less heap than that (18.6 KB on qemu/b-l475), so the
+	 * sizes halve until they fit -- the pattern is what is under
+	 * test, not the bytes. */
+	static const size_t base[N] = {24, 128, 7,    256, 64, 1024, 3,  512,
+				       96, 32,  2048, 16,  8,  4096, 48, 200};
+	const size_t need = 24u * 1024u;
 	void *ptrs[N];
-	size_t sizes[N] = {24, 128, 7, 256, 64, 1024, 3, 512, 96, 32, 2048, 16, 8, 4096, 48, 200};
+	size_t sizes[N], avail;
+	struct eas_heap_info info;
+	unsigned int shift = 0;
+
+	eas_malloc_info(&info);
+	avail = info.free;
+	while ((need >> shift) > avail && shift < 12u)
+		shift++;
+	for (int i = 0; i < N; i++)
+		sizes[i] = (base[i] >> shift) ? (base[i] >> shift) : 1;
 
 	for (int i = 0; i < N; i++) {
 		ptrs[i] = eas_malloc(sizes[i]);
@@ -251,7 +268,10 @@ static void test_mixed_sizes(void)
 			eas_free(ptrs[i]);
 	}
 
-	printk("  mixed sizes OK\n");
+	if (shift)
+		printk("  mixed sizes OK (sizes >> %u: %d bytes free)\n", shift, (int)avail);
+	else
+		printk("  mixed sizes OK\n");
 }
 
 /* ---- suite entry ------------------------------------------------------- */
