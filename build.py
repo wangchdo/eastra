@@ -69,7 +69,7 @@ OPTIONS = ("--full", "--build", "--run")
 # Shorthand aliases (without the qemu/ prefix).
 BOARD_ALIASES = {
     "--qemu_arm64": "qemu/arm64",
-    "--qemu_stm32": "qemu/b-l475",
+    "--qemu_l475": "qemu/b-l475",
     "--qemu_rv32": "qemu/riscv32",
     "--qemu_rv64": "qemu/riscv64",
     "--raspi4b": "raspi4b",
