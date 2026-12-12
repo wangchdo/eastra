@@ -77,8 +77,9 @@ int eas_mutex_lock(struct eas_mutex *mutex, eas_tick_t timeout);
  *
  * Decrements the lock count; when it reaches zero the mutex is
  * released, the caller drops to the highest priority still waiting
- * on any mutex it holds, and the highest-priority waiter is woken.
- * Only the holder may unlock, never from an ISR.
+ * on any mutex it holds, and the lock becomes the highest-priority
+ * waiter's then and there, before that thread runs.  Only the holder
+ * may unlock, never from an ISR.
  *
  * @param mutex Mutex to unlock.
  * @return 0 on success, -EINVAL if the caller is not the holder (or

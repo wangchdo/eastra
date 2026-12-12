@@ -25,8 +25,8 @@
  *     priority thread blocks
  *   - priority disinheritance: holder's priority restored on release
  *   - unlock wakes one staged waiter
- *   - with several waiters: the release wakes the highest-priority
- *     one, the holder answers to the waiters left queued, and a
+ *   - with several waiters: a release hands the lock over to the
+ *     highest-priority one, which owns it before it runs, and a
  *     waiter that times out takes its priority back off the holder
  *   - through a chain of locks: a waiter that holds a lock passes
  *     the priority on, on blocking and on giving up, and a cycle
@@ -207,9 +207,10 @@ static void test_unlock_wakes_one_waiter(void)
 
 	assert(eas_mutex_unlock(&m) == 0);
 
-	/* Mutex released: lock_count 0, holder NULL, one waiter woken. */
-	assert(m.lock_count == 0);
-	assert(m.holder == NULL);
+	/* One waiter woken -- and the lock is its own from the release
+	 * on; the other stays queued. */
+	assert(m.lock_count == 1);
+	assert(m.holder == &threads[1]);
 	assert(ksched_thread_is_ready(&threads[1]));
 	assert(!ksched_thread_is_ready(&threads[2]));
 	assert(mlist_length(&m.waiters) == 1);
@@ -219,20 +220,23 @@ static void test_unlock_wakes_one_waiter(void)
 	 * waiter-wake paths are where a leak would hide. */
 	assert(arch_irq_enabled());
 
-	/* Clean up the remaining staged waiter. */
+	/* Clean up the remaining staged waiter, then let the new holder
+	 * give the lock up. */
 	mlist_remove(&threads[2].wait_node);
 	ksched_add_to_ready(&threads[2]);
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(m.holder == NULL);
 
 	puts("  unlock wakes one waiter OK");
 }
 
 /* ---- several waiters ---------------------------------------------------- *
  *
- * A release wakes one waiter; the others stay queued, and whoever
- * holds the lock from then on answers to them.  The blocking branch
- * of eas_mutex_lock() needs the context switch the host stub cannot
- * perform from one call site, so block_on() stops just short of it:
- * kmutex_enqueue() is everything that branch does before it yields. */
+ * A release hands the lock over to one waiter; the others stay
+ * queued, on the new holder.  The blocking branch of eas_mutex_lock()
+ * needs the context switch the host stub cannot perform from one
+ * call site, so block_on() stops just short of it: kmutex_enqueue()
+ * is everything that branch does before it yields. */
 
 static void block_on(struct eas_thread *t, struct eas_mutex *m)
 {
@@ -286,37 +290,9 @@ static void test_waiter_timeout_lifts_the_boost(void)
 }
 
 /*
- * The rule behind it, whichever way the queue was left: a thread that
- * takes a lock with waiters on it runs at the highest of their
- * priorities until it releases.
- */
-static void test_holder_answers_to_queued_waiters(void)
-{
-	struct eas_mutex m;
-	struct eas_thread *saved = g_current_thread;
-
-	eas_mutex_init(&m);
-
-	/* The lock is free, a high thread (30) is queued on it, and a
-	 * medium thread (20) comes along. */
-	block_on(&threads[1], &m);
-	g_current_thread = &threads[2];
-	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
-	assert(threads[2].sched_priority == 30);
-
-	assert(eas_mutex_unlock(&m) == 0);
-	assert(threads[2].sched_priority == 20);
-	assert(ksched_thread_is_ready(&threads[1]));
-	assert(arch_irq_enabled());
-	g_current_thread = saved;
-
-	puts("  holder answers to queued waiters OK");
-}
-
-/*
- * A release hands the lock to the highest-priority waiter, not to the
- * oldest one: with a medium thread queued ahead of a high thread, the
- * high thread is the one woken.
+ * A release hands the lock over to the highest-priority waiter, not
+ * to the oldest one: with a medium thread queued ahead of a high
+ * thread, the high thread is the one that gets it.
  */
 static void test_unlock_wakes_highest_waiter(void)
 {
@@ -335,19 +311,30 @@ static void test_unlock_wakes_highest_waiter(void)
 
 	assert(eas_mutex_unlock(&m) == 0);
 
+	/* The high thread is woken -- and owns the lock from the release
+	 * on, the medium thread still queued behind it. */
 	assert(ksched_thread_is_ready(&threads[1]));
+	assert(m.holder == &threads[1]);
+	assert(m.lock_count == 1);
+	assert(mlist_node_in(&m.list_node, &threads[1].mutex_list));
 	assert(!ksched_thread_is_ready(&threads[2]));
 	assert(mlist_length(&m.waiters) == 1);
 	assert(threads[0].sched_priority == 10);
-
-	/* The woken high thread takes the lock, the medium thread still
-	 * queued behind it, and gives it up in turn. */
 	assert(g_current_thread == &threads[1]);
-	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
-	assert(m.holder == &threads[1]);
+
+	/* It gives the lock up in turn: the medium thread is next, and
+	 * after that the lock is free with nobody queued. */
 	assert(eas_mutex_unlock(&m) == 0);
+	assert(m.holder == &threads[2]);
+	assert(threads[1].sched_priority == 30);
 	assert(ksched_thread_is_ready(&threads[2]));
+
+	g_current_thread = &threads[2];
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(m.holder == NULL);
+	assert(m.lock_count == 0);
 	assert(mlist_is_empty(&m.waiters));
+	assert(threads[2].sched_priority == 20);
 	assert(arch_irq_enabled());
 	g_current_thread = saved;
 
@@ -480,21 +467,24 @@ static void test_release_unwinds_the_chain(void)
 	g_current_thread = &threads[0];
 	assert(eas_mutex_unlock(&chain_inner) == 0);
 	assert(threads[0].sched_priority == 10);
+	/* The extra thread owns the inner lock from the release on, and
+	 * still answers to the medium thread queued on its middle one. */
+	assert(chain_inner.holder == &threads[3]);
 	assert(threads[3].sched_priority == 30);
 	assert(g_current_thread == &threads[3]);
-	assert(eas_mutex_lock(&chain_inner, EAS_MUTEX_NO_WAIT) == 0);
 
 	assert(eas_mutex_unlock(&chain_middle) == 0);
 	assert(threads[3].sched_priority == 5);
+	assert(chain_middle.holder == &threads[2]);
 	assert(threads[2].sched_priority == 30);
 	assert(g_current_thread == &threads[2]);
-	assert(eas_mutex_lock(&chain_middle, EAS_MUTEX_NO_WAIT) == 0);
 
 	assert(eas_mutex_unlock(&chain_outer) == 0);
 	assert(threads[2].sched_priority == 20);
+	assert(chain_outer.holder == &threads[1]);
 	assert(g_current_thread == &threads[1]);
-	assert(eas_mutex_lock(&chain_outer, EAS_MUTEX_NO_WAIT) == 0);
 	assert(eas_mutex_unlock(&chain_outer) == 0);
+	assert(chain_outer.holder == NULL);
 
 	g_current_thread = &threads[2];
 	assert(eas_mutex_unlock(&chain_middle) == 0);
@@ -576,11 +566,14 @@ static void test_deadlock_cycle_terminates(void)
 	g_current_thread = &threads[2];
 	assert(eas_mutex_unlock(&b) == 0);
 	assert(threads[2].sched_priority == 20);
+	/* b goes to the low thread, queued on it. */
+	assert(b.holder == &threads[0]);
 	assert(ksched_thread_is_ready(&threads[0]));
 
 	g_current_thread = &threads[0];
 	assert(eas_mutex_unlock(&a) == 0);
 	assert(threads[0].sched_priority == 10);
+	assert(eas_mutex_unlock(&b) == 0);
 	assert(arch_irq_enabled());
 	g_current_thread = saved;
 
@@ -644,13 +637,14 @@ static void test_priority_inheritance(void)
 	assert(threads[0].sched_priority == 30);
 	assert(threads[0].init_priority == 10);
 
-	/* On release the holder is itself again, and the waiter takes
-	 * the lock. */
+	/* On release the holder is itself again, and the lock is the
+	 * waiter's from then on; it gives it up in turn. */
 	assert(eas_mutex_unlock(&m) == 0);
 	assert(threads[0].sched_priority == 10);
+	assert(m.holder == &threads[1]);
 	assert(g_current_thread == &threads[1]);
-	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
 	assert(eas_mutex_unlock(&m) == 0);
+	assert(m.holder == NULL);
 
 	g_current_thread = saved;
 
@@ -694,12 +688,12 @@ static void test_deadlock_is_refused(void)
 	assert(a.holder == &threads[0]);
 	assert(arch_irq_enabled());
 
-	/* Open it the other way: threads[2] gives up b, and threads[0]
-	 * takes it, gives up both, and is itself again. */
+	/* Open it the other way: threads[2] gives up b, which goes to
+	 * threads[0], queued on it; threads[0] gives up both. */
 	assert(eas_mutex_unlock(&b) == 0);
+	assert(b.holder == &threads[0]);
 	assert(threads[0].sched_priority == 10);
 	g_current_thread = &threads[0];
-	assert(eas_mutex_lock(&b, EAS_MUTEX_NO_WAIT) == 0);
 	assert(eas_mutex_unlock(&b) == 0);
 	assert(eas_mutex_unlock(&a) == 0);
 	g_current_thread = saved;
@@ -794,11 +788,12 @@ static void test_set_priority_is_the_base(void)
 	assert(threads[0].sched_priority == 30);
 	assert(threads[0].init_priority == 25);
 
-	/* And that is where the release lands it. */
+	/* And that is where the release lands it; the lock is the
+	 * waiter's from then on. */
 	assert(eas_mutex_unlock(&m) == 0);
 	assert(threads[0].sched_priority == 25);
+	assert(m.holder == &threads[1]);
 	assert(g_current_thread == &threads[1]);
-	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
 	assert(eas_mutex_unlock(&m) == 0);
 
 	eas_thread_set_priority(&threads[0], 10); /* back for the later tests */
@@ -834,6 +829,10 @@ static void test_set_priority_reaches_the_holder(void)
 	assert(threads[2].sched_priority == 5);
 	assert(threads[0].sched_priority == 10);
 
+	/* The release makes the waiter the holder; it gives the lock up. */
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(m.holder == &threads[2]);
+	g_current_thread = &threads[2];
 	assert(eas_mutex_unlock(&m) == 0);
 	eas_thread_set_priority(&threads[2], 20); /* back for the later tests */
 	g_current_thread = saved;
@@ -872,7 +871,6 @@ int main(void)
 	test_lock_rejected_while_scheduler_locked();
 	test_unlock_wakes_one_waiter();
 	test_waiter_timeout_lifts_the_boost();
-	test_holder_answers_to_queued_waiters();
 	test_unlock_wakes_highest_waiter();
 	test_lock_rejected_without_current_thread();
 	test_unlock_rejected_in_isr();

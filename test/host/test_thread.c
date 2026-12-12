@@ -1,4 +1,4 @@
-﻿#include "test_host.h"
+#include "test_host.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -307,13 +307,20 @@ static void test_delete_releases_held_mutex(struct eas_thread *high)
 
 	eas_thread_delete(victim);
 
-	/* Mutex force-released and the waiter readied (8 < 30: no
-	 * preemption of the deleting thread). */
-	assert(m.holder == NULL);
-	assert(m.lock_count == 0);
+	/* Mutex force-released: it goes to the waiter, which owns it from
+	 * here on and is readied (8 < 30: no preemption of the deleting
+	 * thread). */
+	assert(m.holder == waiter);
+	assert(m.lock_count == 1);
 	assert(ksched_thread_is_ready(waiter));
 	assert(mlist_is_empty(&m.waiters));
 	assert(g_current_thread == high);
+
+	/* The waiter gives it up in turn. */
+	g_current_thread = waiter;
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(m.holder == NULL);
+	g_current_thread = high;
 
 	ksched_remove_from_ready(waiter);
 
