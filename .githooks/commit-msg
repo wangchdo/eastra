@@ -1,0 +1,41 @@
+#!/bin/sh
+#
+# Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+#
+# Optional commit-msg hook validating eastra commit policy:
+#   1. Subject line: <subsystem>: <summary>
+#   2. Trailer: Signed-off-by: <Name> <email>
+#
+# Enable with:
+#   git config core.hooksPath .githooks
+
+msg_file="$1"
+if [ ! -f "$msg_file" ]; then
+    exit 0
+fi
+
+subject=$(head -n 1 "$msg_file" | tr -d '\r')
+
+# Allow git-generated merge, revert, fixup, and squash commits.
+case "$subject" in
+    Merge\ *|Revert\ *|fixup!*) exit 0 ;;
+    squash!*) exit 0 ;;
+esac
+
+err=0
+
+if ! printf '%s\n' "$subject" | grep -Eq '^[a-z0-9][a-z0-9/_.-]*: .+'; then
+    echo "commit-msg: invalid subject line:" >&2
+    echo "  $subject" >&2
+    echo "  Expected: <subsystem>: <summary>  (e.g. kernel: fix mutex handover)" >&2
+    err=1
+fi
+
+if ! grep -Eq '^Signed-off-by: .+ <.+@.+>' "$msg_file"; then
+    echo "commit-msg: missing Signed-off-by trailer." >&2
+    echo "  Fix: commit with 'git commit -s'." >&2
+    err=1
+fi
+
+exit "$err"
