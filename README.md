@@ -3,16 +3,19 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Language: C11](https://img.shields.io/badge/language-C11-blue.svg)]()
 [![Platforms](https://img.shields.io/badge/targets-Cortex--M%20%7C%20RISC--V%20%7C%20AArch64%20%7C%20QEMU-orange.svg)]()
+[![Workflow: AI-Native](https://img.shields.io/badge/workflow-AI--Native%20%7C%20Harness--Engineered-brightgreen.svg)](#ai-native-engineering-workflow)
 
-A compact, complete preemptive RTOS platform for bare-metal 32/64-bit
-machines, with a **TCP/IP stack written from scratch** (BSD-style
-sockets, DHCP/DNS/SNTP/HTTP clients -- ~60 Mbit/s UDP on a $20
-Cortex-M4 board, no lwIP, no blobs): devicetree-driven driver
+An **AI-native**, compact, complete preemptive RTOS platform for bare-metal
+32/64-bit machines -- built with **Harness Engineering** (machine-enforced
+[architecture boundaries](ARCHITECTURE.md), [system invariants](docs/invariants.md),
+and one-command QEMU/hardware verification) and a **TCP/IP stack written
+from scratch** (BSD-style sockets, DHCP/DNS/SNTP/HTTP clients -- ~60 Mbit/s
+UDP on a $20 Cortex-M4 board, no lwIP, no blobs): devicetree-driven driver
 framework, audio, filesystems, touch GUI via LVGL, and
 multi-architecture support -- everything a real product needs, in
 about 50 K lines of C with no external runtime dependencies.  It boots on QEMU (`virt`
 machines) and on real hardware (ALIENTEK STM32F407ZG Explorer,
-Nordic nRF5340 DK), with an arch/board split meant
+Nordic nRF5340 DK, Raspberry Pi 4B), with an arch/board split meant
 to make porting straightforward.  The codebase is small enough to
 read end to end and every subsystem is covered by on-device test
 suites -- valuable whether you ship it or study it.
@@ -47,6 +50,14 @@ potentiometer/CPU-load gauges, weather over HTTP.*
   external runtime dependencies -- you can hold the TCP fast path
   or the scheduler in your head, and the tree is organized so you
   can find anything in two hops.
+- **Built for AI-native engineering (Harness Engineering)**: designed
+  for human + coding-agent collaboration on bare-metal firmware --
+  machine-enforced layer boundaries ([ARCHITECTURE.md](ARCHITECTURE.md)),
+  compounded hardware/kernel invariants ([docs/invariants.md](docs/invariants.md)),
+  a thin progressive-disclosure map ([AGENTS.md](AGENTS.md)), and a
+  one-command verification loop (`scripts/verify.py`) spanning static
+  architecture checks, host CTest, five QEMU machines, and real
+  hardware.
 
 ## Layout
 
@@ -89,8 +100,9 @@ potentiometer/CPU-load gauges, weather over HTTP.*
 - Bounded heap (`eas_malloc`/`calloc`/`free`) with alignment, backed
   by a TLSF allocator.
 
-Not modeled (deliberately, so far): SMP, FPU context (all ports are
-soft-float / no-FP builds), tickless idle, MPU management, userspace.
+Not modeled (deliberately, so far): SMP, tickless idle, MPU management,
+userspace (FP/SIMD context save/restore is optional via Kconfig on
+`arm64`; `kernel/` itself stays integer-only).
 
 ## Architecture ports and boards
 
@@ -101,15 +113,16 @@ lock/restore, timer tick, CPU idle.  Three ports are in tree:
 | -------- | ---------------------------------------------------------- |
 | `riscv`  | M-mode trap vector, CLINT timer (RV32/RV64)                  |
 | `arm`    | Cortex-M3/4/7/33 (Armv7-M / Armv8-M Mainline): vector table, PendSV switch, SysTick, NVIC; dual IRQ masking (PRIMASK vs BASEPRI) |
-| `arm64`  | ARMv8-A EL1 exceptions, generic timer                          |
+| `arm64`  | ARMv8-A EL1 exceptions, generic timer, identity MMU, optional FP/SIMD context |
 
 Boards (each with defconfig + `board.dts` + clock bring-up):
 
 | Board                     | SoC / chip                     | Highlights                                                        |
 | ------------------------- | ------------------------------ | ----------------------------------------------------------------- |
 | `qemu/riscv64`, `qemu/riscv32` | QEMU `virt`               | ns16550 UART, PLIC; riscv64 adds an e1000 NIC (full net stack)    |
-| `qemu/arm64`              | QEMU `virt` (cortex-a53)        | PL011 UART, GIC                                                   |
+| `qemu/arm64`              | QEMU `virt` (cortex-a53)        | PL011 UART, GIC-400, MMU, optional FP/SIMD                        |
 | `qemu/b-l475`             | STM32L4x5 (B-L475E-IOT01A)     | Cortex-M4, USART1/2                                               |
+| `raspi4b`                 | BCM2711 (Raspberry Pi 4B)      | EL2->EL1, MMU, PL011 UART, GIC-400, mailbox, I2C/SPI (hardware + QEMU `raspi4b`; see [boards/raspi4b/README.md](boards/raspi4b/README.md)) |
 | `nrf5340dk`               | Nordic nRF5340 app core        | Cortex-M33, UARTE (EasyDMA), IPC mailbox to the network core (BLE RPMsg) |
 | `stm32f407zg-explorer`    | ALIENTEK Explorer STM32F407ZGT6| **the actively developed hardware target** @ 168 MHz (see below)  |
 
@@ -396,7 +409,16 @@ cmake --build build/qemu_riscv64-clang
 cmake --build build/qemu_riscv64-clang --target qemu
 ```
 
-### 6. Check code style
+### 6. Run the full verification harness
+
+```
+python scripts/verify.py --style            # formatting + architecture & invariant checks
+python scripts/verify.py --host             # host CTest (auto-bridges to WSL on Windows)
+python scripts/verify.py --qemu all --build # build & run test_kernel across 5 QEMU targets
+python scripts/verify.py --all --build      # full closed-loop verification
+```
+
+For C/CMake formatting alone:
 
 ```
 python scripts/check_style.py           # C + CMake, report only
@@ -412,6 +434,36 @@ cmake -B build/qemu_riscv64 -DBOARD=qemu/riscv64 -DEAS_USE_CCACHE=ON -GNinja
 `EAS_USE_CCACHE=ON` fronts the cross compiler with `ccache` from
 `PATH`; pass a program name instead (e.g. `-DEAS_USE_CCACHE=sccache`)
 to use another launcher.
+
+## AI-native engineering workflow
+
+`eastra` applies **Harness Engineering** to embedded RTOS development:
+instead of relying on long prose prompts or manual QA alone, the
+repository encodes its boundaries, hardware lessons, and verification
+loop as versioned, executable artifacts:
+
+- **Progressive-disclosure map** ([AGENTS.md](AGENTS.md)): an ~85-line
+  entry point with commands, rules, and pointers into `docs/` and
+  per-board `README.md` files -- keeping agent context focused.
+- **Machine-enforced architecture** ([ARCHITECTURE.md](ARCHITECTURE.md)
+  + `scripts/check_repo.py`): mechanically blocks dependency drift
+  (pure integer-only `kernel/`, private header containment, DT-only
+  drivers with no `EAS_SYS_INIT`, driver/subsystem separation,
+  declarative-only `soc/`, no cross-directory `../` includes, and
+  doc-link freshness).
+- **Compounded invariants** ([docs/invariants.md](docs/invariants.md)):
+  hard-won kernel and silicon lessons (such as ARM64 `Device-nGnRnE`
+  on BCM2711 GIC-400, mutex handover invariants, and `b-l475` 96 KB
+  RAM budgets) captured once and checked on every change.
+- **Closed-loop verification** (`scripts/verify.py`): one command
+  drives style/repo checks, host CTest, automated boot + `test_kernel`
+  across five QEMU targets (`arm64`, `b-l475`, `riscv32`, `riscv64`,
+  `raspi4b`), and optional hardware-in-the-loop runs over J-Link /
+  OpenOCD + serial.
+- **Independent review & commit guardrails** ([REVIEW.md](REVIEW.md),
+  `.githooks/commit-msg`): fresh-context read-only review checklist
+  and an opt-in local hook (`git config core.hooksPath .githooks`)
+  enforcing commit message format and `Signed-off-by`.
 
 ## Licensing
 
