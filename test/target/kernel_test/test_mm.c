@@ -231,13 +231,16 @@ static void test_mixed_sizes(void)
 		N = 16
 	};
 	/* Every block at once, then each odd one grown twofold beside
-	 * its old copy: about 24 KB at the peak.  A board can hand the
-	 * kernel less heap than that (18.6 KB on qemu/b-l475), so the
-	 * sizes halve until they fit -- the pattern is what is under
-	 * test, not the bytes. */
+	 * its old copy: about 21 KB at the peak, blocks and headers
+	 * together.  The case asks the heap for a third more than that,
+	 * so that the allocator's overhead and the holes the pattern
+	 * leaves never decide the outcome.  A board can hand the kernel
+	 * less (12.9 KB on qemu/b-l475, under the kernel tests' own
+	 * stacks), so the sizes halve until they fit -- the pattern is
+	 * what is under test, not the bytes. */
 	static const size_t base[N] = {24, 128, 7,    256, 64, 1024, 3,  512,
 				       96, 32,  2048, 16,  8,  4096, 48, 200};
-	const size_t need = 24u * 1024u;
+	const size_t need = 32u * 1024u;
 	void *ptrs[N];
 	size_t sizes[N], avail;
 	struct eas_heap_info info;
