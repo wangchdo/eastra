@@ -47,6 +47,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include "eas/clock.h"
+#include "mutex.h"
 #include "sched.h"
 
 /* ---- Global state -------------------------------------------------------*/

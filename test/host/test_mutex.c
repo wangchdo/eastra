@@ -50,6 +50,7 @@
 
 #include "init.h"
 #include <clock.h>
+#include <mutex.h>
 #include <sched.h>
 
 static struct eas_thread threads[4];

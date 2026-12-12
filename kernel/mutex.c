@@ -55,6 +55,7 @@
 #include <eas/mlist.h>
 #include <eas/mutex.h>
 #include <eas/thread.h>
+#include "mutex.h"
 #include "sched.h"
 
 /** The highest priority on @p mutex's queue; 0 when nobody waits. */

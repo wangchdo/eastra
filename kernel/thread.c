@@ -21,6 +21,7 @@
 #include <string.h>
 #include "eas/clock.h"
 #include "thread.h"
+#include "mutex.h"
 #include "sched.h"
 
 /* ---- Reclamation bookkeeping (thread.c-private) -------------------------*/
