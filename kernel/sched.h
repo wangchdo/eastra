@@ -78,6 +78,23 @@ void ksched_add_to_suspend(struct eas_thread *thread);
 bool ksched_wakeup(struct eas_thread *thread);
 
 /**
+ * @brief Give @p thread a new effective priority, nothing more.
+ *
+ * The priority-inheritance lever (mutex.c): what the scheduler sees,
+ * with a ready thread re-queued.  Neither the base priority nor the
+ * thread's waiters are looked at -- eas_thread_set_priority() does
+ * that on top of this.  May be called with the IRQ lock held; the
+ * preemption point is then the caller's to take, or to leave to the
+ * next one.
+ *
+ * @param thread    Thread to re-prioritise.
+ * @param priority  New effective priority.
+ * @return true when the change made a ready thread outrank the
+ *         current one.
+ */
+bool kthread_set_effective_priority(struct eas_thread *thread, uint8_t priority);
+
+/**
  * @brief Queue a thread on a mutex it has to wait for.
  *
  * The first half of a blocking eas_mutex_lock(), on its own so that
@@ -91,6 +108,37 @@ bool ksched_wakeup(struct eas_thread *thread);
  * @param thread  The would-be holder.
  */
 void kmutex_enqueue(struct eas_mutex *mutex, struct eas_thread *thread);
+
+/**
+ * @brief Would a wait for @p mutex never end for @p thread?
+ *
+ * True when @p thread is somewhere up the chain of holders of @p
+ * mutex -- each queued on a lock the next holds -- so that the lock
+ * waits for a thread that waits for the caller.  Implemented in
+ * mutex.c; safe to ask with the scheduler in any state.
+ *
+ * @param mutex   The lock @p thread is about to wait for.
+ * @param thread  The would-be waiter.
+ * @return true when queueing would deadlock.
+ */
+bool kmutex_would_deadlock(struct eas_mutex *mutex, struct eas_thread *thread);
+
+/**
+ * @brief @p thread's effective priority is stale: set it, and pass a
+ * change up the chain.
+ *
+ * The effective priority is the highest of the thread's base priority
+ * (init_priority, set it first) and of the priorities queued on the
+ * mutexes it holds.  If that changes it, the holder of whatever mutex
+ * @p thread is queued on is recomputed in turn, and so on up the
+ * chain.  Called by eas_thread_set_priority(), by a release, and when
+ * a waiter departs.  Implemented in mutex.c.
+ *
+ * @param thread  The thread whose priority may have changed.
+ * @return true when the change made a ready thread outrank the
+ *         current one (a preemption point for the caller).
+ */
+bool kmutex_priority_recompute(struct eas_thread *thread);
 
 /**
  * @brief A mutex waiter is leaving its queue without the lock.

@@ -14,7 +14,9 @@
  * such waiter is gone: a release hands the lock to the
  * highest-priority waiter, who answers to the waiters still queued
  * behind it.  A waiter that holds a lock of its own passes the
- * priority on, through the chain of locks up to a running thread.
+ * priority on, through the chain of locks up to a running thread --
+ * and a lock whose chain of holders leads back to the caller is a
+ * deadlock, refused with -EDEADLK rather than waited for.
  * Recursive locks by the holder are supported via an internal count.
  *
  * @c eas_mutex_lock() may block; it is not callable from ISR context.
@@ -63,9 +65,10 @@ int eas_mutex_init(struct eas_mutex *mutex);
  * @param timeout Ticks to wait (EAS_MUTEX_NO_WAIT or EAS_MUTEX_WAIT_FOREVER).
  * @return 0 on success, -EINVAL on bad use (ISR, no current thread
  *         before the scheduler starts, NO_WAIT miss), -ETIMEDOUT on
- *         timeout, -EDEADLK when a wait would be required while the
- *         scheduler is locked (eas_sched_lock) -- no other thread
- *         could run to release the mutex.
+ *         timeout, -EDEADLK when a wait would never end: the
+ *         scheduler is locked (eas_sched_lock -- no other thread
+ *         could run to release the mutex), or the chain of holders
+ *         leads back to the caller.
  */
 int eas_mutex_lock(struct eas_mutex *mutex, eas_tick_t timeout);
 

@@ -31,6 +31,10 @@
  *   - through a chain of locks: a waiter that holds a lock passes
  *     the priority on, on blocking and on giving up, and a cycle
  *     (a deadlock) stops the walk
+ *   - a lock that would close a cycle is refused with -EDEADLK
+ *   - eas_thread_set_priority() sets the base the thread lands on at
+ *     a release, and its change reaches the holder of the lock the
+ *     thread queues on
  */
 
 #include <assert.h>
@@ -620,44 +624,221 @@ static void test_lock_rejected_while_scheduler_locked(void)
 
 /*
  * Priority inheritance: when a higher-priority thread blocks on a
- * mutex held by a lower-priority thread, the holder is boosted.
- *
- * The host scheduler stub can't truly block, so we drive the inherit
- * step manually: stage the holder, simulate a higher-priority blocker
- * by directly calling the inherit logic, then verify the boost and
- * the disinherit-on-release.
+ * mutex held by a lower-priority thread, the holder is boosted, and
+ * at the release it is itself again.
  */
 static void test_priority_inheritance(void)
 {
 	struct eas_mutex m;
+	struct eas_thread *saved = g_current_thread;
+
 	eas_mutex_init(&m);
 
 	/* threads[0] is low priority (10) and holds the mutex. */
-	m.holder = &threads[0];
-	m.lock_count = 1;
-	mlist_prepend(&threads[0].mutex_list, &m.list_node);
-	assert(threads[0].sched_priority == 10);
-
-	/* Simulate threads[1] (priority 30, higher) blocking: the inherit
-	 * step raises the holder to the blocker's priority. */
-	uint8_t blocker_prio = threads[1].sched_priority; /* 30 */
-	if (blocker_prio > m.holder->sched_priority)
-		eas_thread_set_priority(m.holder, blocker_prio);
-
-	assert(threads[0].sched_priority == 30);
-
-	/* On release, disinheritance restores the holder to its base
-	 * priority.  We swap g_current_thread to the holder so the real
-	 * unlock path (which calls current_thread_priority_disinherit on
-	 * g_current_thread) exercises the restore. */
-	struct eas_thread *saved = g_current_thread;
 	g_current_thread = &threads[0];
-	eas_mutex_unlock(&m);
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+
+	/* threads[1] (30) queues behind it: the holder runs at 30, on a
+	 * base that is still 10. */
+	block_on(&threads[1], &m);
+	assert(threads[0].sched_priority == 30);
+	assert(threads[0].init_priority == 10);
+
+	/* On release the holder is itself again, and the waiter takes
+	 * the lock. */
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(threads[0].sched_priority == 10);
+	assert(g_current_thread == &threads[1]);
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+	assert(eas_mutex_unlock(&m) == 0);
+
 	g_current_thread = saved;
 
-	assert(threads[0].sched_priority == threads[0].init_priority);
-
 	puts("  priority inheritance/disinheritance OK");
+}
+
+/*
+ * A lock whose chain of holders leads back to the caller is a
+ * deadlock: nobody up the chain can run to release.  It is refused
+ * on the spot -- timed or not -- and the caller never leaves the
+ * ready queue.
+ */
+static void test_deadlock_is_refused(void)
+{
+	struct eas_mutex a, b;
+	struct eas_thread *saved = g_current_thread;
+	int ret;
+
+	eas_mutex_init(&a);
+	eas_mutex_init(&b);
+
+	/* threads[0] (10) holds a, threads[2] (20) holds b, and
+	 * threads[0] queues on b. */
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&a, EAS_MUTEX_NO_WAIT) == 0);
+	g_current_thread = &threads[2];
+	assert(eas_mutex_lock(&b, EAS_MUTEX_NO_WAIT) == 0);
+	block_on(&threads[0], &b);
+
+	/* threads[2] asks for a: behind its holder, which waits on b --
+	 * threads[2]'s own lock. */
+	ret = eas_mutex_lock(&a, EAS_MUTEX_WAIT_FOREVER);
+	assert(ret == -EDEADLK);
+	ret = eas_mutex_lock(&a, 100);
+	assert(ret == -EDEADLK);
+
+	assert(mlist_is_empty(&a.waiters));
+	assert(!mlist_node_in_list(&threads[2].wait_node));
+	assert(threads[2].waiting_on == NULL);
+	assert(ksched_thread_is_ready(&threads[2]));
+	assert(a.holder == &threads[0]);
+	assert(arch_irq_enabled());
+
+	/* Open it the other way: threads[2] gives up b, and threads[0]
+	 * takes it, gives up both, and is itself again. */
+	assert(eas_mutex_unlock(&b) == 0);
+	assert(threads[0].sched_priority == 10);
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&b, EAS_MUTEX_NO_WAIT) == 0);
+	assert(eas_mutex_unlock(&b) == 0);
+	assert(eas_mutex_unlock(&a) == 0);
+	g_current_thread = saved;
+
+	puts("  deadlock refused OK");
+}
+
+/*
+ * The walk that looks for the deadlock ends everywhere else too: in
+ * a cycle the caller is no part of -- a deadlock already in place up
+ * the chain, which is not this caller's doing -- and it does not
+ * mistake one for the caller's own.
+ */
+static void test_deadlock_walk_terminates(void)
+{
+	struct eas_mutex a, b, c;
+	struct eas_mutex *locks[] = {&a, &b, &c};
+	static const int base[] = {TEST_PRIO_LOW, TEST_PRIO_HIGH, TEST_PRIO_MEDIUM,
+				   TEST_PRIO_EXTRA};
+
+	eas_mutex_init(&a);
+	eas_mutex_init(&b);
+	eas_mutex_init(&c);
+
+	/* threads[0] (10) holds a, threads[2] (20) holds b, and each
+	 * queues on the other's: a deadlock between the two. */
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&a, EAS_MUTEX_NO_WAIT) == 0);
+	g_current_thread = &threads[2];
+	assert(eas_mutex_lock(&b, EAS_MUTEX_NO_WAIT) == 0);
+	block_on(&threads[0], &b);
+	block_on(&threads[2], &a);
+
+	/* threads[3] (5) holds c and queues on a: behind the pair. */
+	g_current_thread = &threads[3];
+	assert(eas_mutex_lock(&c, EAS_MUTEX_NO_WAIT) == 0);
+	block_on(&threads[3], &a);
+
+	/* Each of the two is refused the other's lock. */
+	assert(kmutex_would_deadlock(&a, &threads[2]));
+	assert(kmutex_would_deadlock(&b, &threads[0]));
+
+	/* Nobody else is: not the one queued behind the deadlock, nor a
+	 * newcomer on either side of the cycle or on the lock held
+	 * behind it. */
+	assert(!kmutex_would_deadlock(&b, &threads[3]));
+	assert(!kmutex_would_deadlock(&a, &threads[1]));
+	assert(!kmutex_would_deadlock(&b, &threads[1]));
+	assert(!kmutex_would_deadlock(&c, &threads[1]));
+
+	/* Dissolve it by hand. */
+	for (size_t i = 0; i < sizeof(locks) / sizeof(locks[0]); i++) {
+		mlist_remove(&locks[i]->list_node);
+		eas_mutex_init(locks[i]);
+	}
+	for (size_t i = 0; i < 4; i++) {
+		struct eas_thread *t = &threads[i];
+
+		if (mlist_node_in_list(&t->wait_node))
+			mlist_remove(&t->wait_node);
+		t->waiting_on = NULL;
+		if (!mlist_node_in_list(&t->state_node))
+			ksched_add_to_ready(t);
+		eas_thread_set_priority(t, base[i]);
+	}
+
+	puts("  deadlock walk terminates OK");
+}
+
+/*
+ * eas_thread_set_priority() sets the base: what the thread runs at
+ * once nobody waits on it.  While a higher-priority thread does, the
+ * thread keeps the inherited priority, and it does not lose the
+ * change at the release.
+ */
+static void test_set_priority_is_the_base(void)
+{
+	struct eas_mutex m;
+	struct eas_thread *saved = g_current_thread;
+
+	eas_mutex_init(&m);
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+	block_on(&threads[1], &m); /* high (30) */
+	assert(threads[0].sched_priority == 30);
+
+	/* Lower than the boost, then higher than the base but still
+	 * below it: the thread is held to its waiter either way. */
+	eas_thread_set_priority(&threads[0], 5);
+	assert(threads[0].sched_priority == 30);
+	eas_thread_set_priority(&threads[0], 25);
+	assert(threads[0].sched_priority == 30);
+	assert(threads[0].init_priority == 25);
+
+	/* And that is where the release lands it. */
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(threads[0].sched_priority == 25);
+	assert(g_current_thread == &threads[1]);
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+	assert(eas_mutex_unlock(&m) == 0);
+
+	eas_thread_set_priority(&threads[0], 10); /* back for the later tests */
+	assert(threads[0].sched_priority == 10);
+	g_current_thread = saved;
+
+	puts("  set priority is the base priority OK");
+}
+
+/*
+ * A change made while the thread queues reaches whoever it makes
+ * wait, both ways.
+ */
+static void test_set_priority_reaches_the_holder(void)
+{
+	struct eas_mutex m;
+	struct eas_thread *saved = g_current_thread;
+
+	eas_mutex_init(&m);
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+	block_on(&threads[2], &m); /* medium (20) */
+	assert(threads[0].sched_priority == 20);
+
+	/* The waiter is raised as it queues: the holder follows. */
+	eas_thread_set_priority(&threads[2], 25);
+	assert(threads[2].sched_priority == 25);
+	assert(threads[0].sched_priority == 25);
+
+	/* And lowered: the holder drops with it, but no further than
+	 * its own base. */
+	eas_thread_set_priority(&threads[2], 5);
+	assert(threads[2].sched_priority == 5);
+	assert(threads[0].sched_priority == 10);
+
+	assert(eas_mutex_unlock(&m) == 0);
+	eas_thread_set_priority(&threads[2], 20); /* back for the later tests */
+	g_current_thread = saved;
+
+	puts("  set priority reaches the holder OK");
 }
 
 int main(void)
@@ -700,6 +881,10 @@ int main(void)
 	test_timeout_unwinds_the_chain();
 	test_deadlock_cycle_terminates();
 	test_priority_inheritance();
+	test_deadlock_is_refused();
+	test_deadlock_walk_terminates();
+	test_set_priority_is_the_base();
+	test_set_priority_reaches_the_holder();
 
 	puts("All mutex tests passed.");
 	return 0;

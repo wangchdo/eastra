@@ -131,7 +131,10 @@ struct eas_thread *eas_thread_create(struct eas_thread *storage, const char *nam
 struct eas_thread *eas_thread_current(void);
 
 /**
- * @brief Get a thread's priority.
+ * @brief Get a thread's effective priority.
+ *
+ * The one the scheduler sees: the thread's own, raised to that of
+ * the highest-priority thread waiting on a mutex it holds.
  *
  * @param thread  Thread handle.
  * @return Priority (higher = more important), or -1 on error.
@@ -140,6 +143,12 @@ int eas_thread_get_priority(struct eas_thread *thread);
 
 /**
  * @brief Set a thread's priority.
+ *
+ * This is the base priority, the one the thread runs at once nobody
+ * waits on a mutex it holds: while a higher-priority thread does, the
+ * thread keeps running at that one (priority inheritance) and lands
+ * here at the release.  The change reaches the holder of any mutex
+ * the thread is itself waiting for.
  *
  * Atomic against the scheduler; if the change makes a ready thread
  * outrank the running one, a preemption point is taken immediately.

@@ -170,35 +170,49 @@ int eas_thread_get_priority(struct eas_thread *thread)
 	return thread->sched_priority;
 }
 
-void eas_thread_set_priority(struct eas_thread *thread, int priority)
+bool kthread_set_effective_priority(struct eas_thread *thread, uint8_t priority)
 {
-	if (thread == NULL)
-		return;
-	if (priority < 0 || priority >= CONFIG_NR_PRIORITIES)
-		return;
+	bool in_ready;
+	bool switch_required = false;
 
 	/* Re-queueing touches the ready list, so the whole check-move
 	 * sequence must be atomic against the tick ISR. */
 	unsigned int key = eas_enter_critical();
 
-	bool in_ready = ksched_thread_is_ready(thread);
+	in_ready = ksched_thread_is_ready(thread);
 	if (in_ready)
 		ksched_remove_from_ready(thread);
 
-	thread->sched_priority = (uint8_t)priority;
+	thread->sched_priority = priority;
 
-	bool switch_required = false;
 	if (in_ready)
 		switch_required = ksched_add_to_ready(thread);
 
 	eas_exit_critical(key);
+	return switch_required;
+}
 
-	/* Preemption point: run immediately when the change made a
-	 * ready thread outrank the current one.  (Never fires for the
-	 * priority-inheritance callers in mutex.c: inheritance only ever
-	 * raises a holder to the blocker's -- i.e. the current thread's
-	 * -- priority, and what a release or a departing waiter lets a
-	 * thread drop to is never above it.) */
+void eas_thread_set_priority(struct eas_thread *thread, int priority)
+{
+	bool switch_required;
+
+	if (thread == NULL)
+		return;
+	if (priority < 0 || priority >= CONFIG_NR_PRIORITIES)
+		return;
+
+	/* The base priority: what the thread runs at once nobody waits
+	 * on a lock it holds.  While somebody does, it keeps running at
+	 * that waiter's priority; the change reaches the holder of any
+	 * lock the thread is itself waiting for (mutex.c). */
+	unsigned int key = eas_enter_critical();
+
+	thread->init_priority = (uint8_t)priority;
+	switch_required = kmutex_priority_recompute(thread);
+	eas_exit_critical(key);
+
+	/* Preemption point: run immediately when the change made a ready
+	 * thread outrank the current one. */
 	if (switch_required)
 		eas_sched_yield();
 }
