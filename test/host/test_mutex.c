@@ -28,6 +28,9 @@
  *   - with several waiters: the release wakes the highest-priority
  *     one, the holder answers to the waiters left queued, and a
  *     waiter that times out takes its priority back off the holder
+ *   - through a chain of locks: a waiter that holds a lock passes
+ *     the priority on, on blocking and on giving up, and a cycle
+ *     (a deadlock) stops the walk
  */
 
 #include <assert.h>
@@ -224,16 +227,15 @@ static void test_unlock_wakes_one_waiter(void)
  * A release wakes one waiter; the others stay queued, and whoever
  * holds the lock from then on answers to them.  The blocking branch
  * of eas_mutex_lock() needs the context switch the host stub cannot
- * perform from one call site, so block_on() does what that branch
- * does before it yields. */
+ * perform from one call site, so block_on() stops just short of it:
+ * kmutex_enqueue() is everything that branch does before it yields. */
 
 static void block_on(struct eas_thread *t, struct eas_mutex *m)
 {
-	if (m->holder != NULL && t->sched_priority > m->holder->sched_priority)
-		eas_thread_set_priority(m->holder, t->sched_priority);
-	ksched_remove_from_ready(t);
-	mlist_append(&m->waiters, &t->wait_node);
-	t->waiting_on = m;
+	unsigned int key = eas_enter_critical();
+
+	kmutex_enqueue(m, t);
+	eas_exit_critical(key);
 }
 
 /* The clock interrupt: advance the tick and let it wake whoever is due. */
@@ -388,6 +390,199 @@ static void test_unlock_rejected_in_isr(void)
 	puts("  unlock rejected in ISR OK");
 }
 
+/* ---- a chain of locks --------------------------------------------------- *
+ *
+ * A waiter may hold a lock of its own: its priority has to travel
+ * through it to whoever holds the lock it is waiting for.  Three
+ * locks: threads[0] (low, 10) holds the inner one, threads[3] (5)
+ * holds the middle one and queues on the inner, threads[2] (medium,
+ * 20) holds the outer one and queues on the middle. */
+
+static struct eas_mutex chain_inner;
+static struct eas_mutex chain_middle;
+static struct eas_mutex chain_outer;
+
+static void chain_stage(void)
+{
+	eas_mutex_init(&chain_inner);
+	eas_mutex_init(&chain_middle);
+	eas_mutex_init(&chain_outer);
+
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&chain_inner, EAS_MUTEX_NO_WAIT) == 0);
+	g_current_thread = &threads[3];
+	assert(eas_mutex_lock(&chain_middle, EAS_MUTEX_NO_WAIT) == 0);
+	block_on(&threads[3], &chain_inner);
+	g_current_thread = &threads[2];
+	assert(eas_mutex_lock(&chain_outer, EAS_MUTEX_NO_WAIT) == 0);
+	block_on(&threads[2], &chain_middle);
+}
+
+/* Tear a staged chain down without the hand-offs: every queued thread
+ * back on the ready queue, every lock forgotten, every priority back
+ * to base. */
+static void chain_teardown(void)
+{
+	struct eas_mutex *locks[] = {&chain_inner, &chain_middle, &chain_outer};
+
+	for (size_t i = 0; i < sizeof(locks) / sizeof(locks[0]); i++) {
+		mlist_remove(&locks[i]->list_node);
+		eas_mutex_init(locks[i]);
+	}
+	for (size_t i = 0; i < 4; i++) {
+		struct eas_thread *t = &threads[i];
+
+		if (mlist_node_in_list(&t->wait_node))
+			mlist_remove(&t->wait_node);
+		t->waiting_on = NULL;
+		if (!mlist_node_in_list(&t->state_node))
+			ksched_add_to_ready(t);
+		eas_thread_set_priority(t, t->init_priority);
+	}
+}
+
+/*
+ * The high thread (30) queues on the outer lock: its priority reaches
+ * the medium thread directly -- and, through it, the two below.
+ */
+static void test_inheritance_travels_the_chain(void)
+{
+	struct eas_thread *saved = g_current_thread;
+
+	chain_stage();
+	block_on(&threads[1], &chain_outer);
+
+	assert(threads[2].sched_priority == 30);
+	assert(threads[3].sched_priority == 30);
+	assert(threads[0].sched_priority == 30);
+
+	chain_teardown();
+	g_current_thread = saved;
+
+	puts("  inheritance travels the chain OK");
+}
+
+/*
+ * Each release drops only its holder, to what the locks it still
+ * holds call for, and hands the next lock on.
+ */
+static void test_release_unwinds_the_chain(void)
+{
+	struct eas_thread *saved = g_current_thread;
+
+	chain_stage();
+	block_on(&threads[1], &chain_outer);
+
+	g_current_thread = &threads[0];
+	assert(eas_mutex_unlock(&chain_inner) == 0);
+	assert(threads[0].sched_priority == 10);
+	assert(threads[3].sched_priority == 30);
+	assert(g_current_thread == &threads[3]);
+	assert(eas_mutex_lock(&chain_inner, EAS_MUTEX_NO_WAIT) == 0);
+
+	assert(eas_mutex_unlock(&chain_middle) == 0);
+	assert(threads[3].sched_priority == 5);
+	assert(threads[2].sched_priority == 30);
+	assert(g_current_thread == &threads[2]);
+	assert(eas_mutex_lock(&chain_middle, EAS_MUTEX_NO_WAIT) == 0);
+
+	assert(eas_mutex_unlock(&chain_outer) == 0);
+	assert(threads[2].sched_priority == 20);
+	assert(g_current_thread == &threads[1]);
+	assert(eas_mutex_lock(&chain_outer, EAS_MUTEX_NO_WAIT) == 0);
+	assert(eas_mutex_unlock(&chain_outer) == 0);
+
+	g_current_thread = &threads[2];
+	assert(eas_mutex_unlock(&chain_middle) == 0);
+	g_current_thread = &threads[3];
+	assert(eas_mutex_unlock(&chain_inner) == 0);
+	assert(threads[3].sched_priority == 5);
+	assert(arch_irq_enabled());
+	g_current_thread = saved;
+
+	puts("  release unwinds the chain OK");
+}
+
+/*
+ * When the high thread gives up instead -- its timeout runs out --
+ * the drop travels as far as the boost did: every holder is itself
+ * again, down to the one the high thread never queued on.
+ */
+static void test_timeout_unwinds_the_chain(void)
+{
+	struct eas_thread *saved = g_current_thread;
+
+	chain_stage();
+	block_on(&threads[1], &chain_outer);
+	ksched_add_to_delay(&threads[1], 10);
+	assert(threads[0].sched_priority == 30);
+
+	tick(11);
+
+	assert(!mlist_node_in_list(&threads[1].wait_node));
+	assert(ksched_thread_is_ready(&threads[1]));
+	assert(threads[2].sched_priority == 20);
+	assert(threads[3].sched_priority == 20);
+	assert(threads[0].sched_priority == 20); /* the medium thread still queues on it */
+
+	chain_teardown();
+	g_current_thread = saved;
+
+	puts("  timeout unwinds the chain OK");
+}
+
+/*
+ * A chain that closes into a cycle is a deadlock: inheritance cannot
+ * open it, but neither walk may chase its tail.
+ */
+static void test_deadlock_cycle_terminates(void)
+{
+	struct eas_mutex a, b;
+	struct eas_thread *saved = g_current_thread;
+
+	eas_mutex_init(&a);
+	eas_mutex_init(&b);
+
+	/* threads[0] (10) holds a, threads[2] (20) holds b, and each
+	 * queues on the other's lock. */
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&a, EAS_MUTEX_NO_WAIT) == 0);
+	g_current_thread = &threads[2];
+	assert(eas_mutex_lock(&b, EAS_MUTEX_NO_WAIT) == 0);
+	block_on(&threads[0], &b);
+	block_on(&threads[2], &a);
+	assert(threads[0].sched_priority == 20);
+
+	/* A high waiter on either lock reaches both -- and leaves again. */
+	block_on(&threads[1], &a);
+	assert(threads[0].sched_priority == 30);
+	assert(threads[2].sched_priority == 30);
+	ksched_add_to_delay(&threads[1], 10);
+	tick(11);
+
+	assert(!mlist_node_in_list(&threads[1].wait_node));
+	assert(ksched_thread_is_ready(&threads[1]));
+	assert(arch_irq_enabled());
+
+	/* Dissolve it: the medium thread off a's queue by hand, then
+	 * the locks in turn. */
+	mlist_remove(&threads[2].wait_node);
+	threads[2].waiting_on = NULL;
+	ksched_add_to_ready(&threads[2]);
+	g_current_thread = &threads[2];
+	assert(eas_mutex_unlock(&b) == 0);
+	assert(threads[2].sched_priority == 20);
+	assert(ksched_thread_is_ready(&threads[0]));
+
+	g_current_thread = &threads[0];
+	assert(eas_mutex_unlock(&a) == 0);
+	assert(threads[0].sched_priority == 10);
+	assert(arch_irq_enabled());
+	g_current_thread = saved;
+
+	puts("  deadlock cycle terminates OK");
+}
+
 static void test_lock_rejected_while_scheduler_locked(void)
 {
 	struct eas_mutex m;
@@ -500,6 +695,10 @@ int main(void)
 	test_unlock_wakes_highest_waiter();
 	test_lock_rejected_without_current_thread();
 	test_unlock_rejected_in_isr();
+	test_inheritance_travels_the_chain();
+	test_release_unwinds_the_chain();
+	test_timeout_unwinds_the_chain();
+	test_deadlock_cycle_terminates();
 	test_priority_inheritance();
 
 	puts("All mutex tests passed.");

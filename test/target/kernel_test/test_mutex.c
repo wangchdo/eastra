@@ -19,6 +19,8 @@
  *   - with several waiters: the release goes to the highest-priority
  *     one, and a waiter that times out takes its priority back off
  *     the holder
+ *   - through a chain of locks: a waiter that holds a lock of its
+ *     own passes the high priority on to the next holder
  */
 
 #include <errno.h>
@@ -227,15 +229,42 @@ static void test_priority_inheritance(void)
 	printk("  priority inheritance OK\n");
 }
 
+/* ---- helper threads ------------------------------------------------------ */
+
+/* The low / medium / high helpers the tests below need, reused from
+ * test to test: eas_thread_create() unlinks a parked predecessor from
+ * wherever it sleeps before overwriting its control block, so one set
+ * of stacks serves all of them -- which matters on a 96 KB board,
+ * where every static stack is heap that test_mm no longer has. */
+static struct eas_thread helper_thread[3];
+static char helper_stack[3][TEST_STACK_SMALL];
+
+enum {
+	HELPER_LOW,
+	HELPER_MID,
+	HELPER_HIGH
+};
+
+static void helper_start(int which, const char *name, int prio, void (*entry)(void *))
+{
+	eas_thread_create(&helper_thread[which], name, prio, helper_stack[which],
+			  sizeof(helper_stack[which]), entry, NULL);
+}
+
+/* Park what is left of the helpers -- off every scheduler list -- so
+ * that the next test can start over in the same control blocks. */
+static void helper_park(void)
+{
+	unsigned int key = eas_enter_critical();
+
+	for (int i = 0; i < 3; i++)
+		ksched_detach_thread(&helper_thread[i]);
+	eas_exit_critical(key);
+}
+
 /* ---- several waiters ----------------------------------------------------- */
 
 static struct eas_mutex order_mutex;
-static struct eas_thread order_low_thread;
-static struct eas_thread order_mid_thread;
-static struct eas_thread order_high_thread;
-static char order_low_stack[TEST_STACK_SMALL];
-static char order_mid_stack[TEST_STACK_SMALL];
-static char order_high_stack[TEST_STACK_SMALL];
 static volatile int order_seq; /* who got the lock, in order */
 static volatile int order_low_rank;
 static volatile int order_mid_rank;
@@ -250,7 +279,7 @@ static void order_low_worker(void *arg)
 	/* Long enough for the medium thread (10ms) and then the high
 	 * thread (20ms) to queue behind us. */
 	eas_thread_sleep(40);
-	order_low_prio = eas_thread_get_priority(&order_low_thread);
+	order_low_prio = eas_thread_get_priority(eas_thread_current());
 	eas_mutex_unlock(&order_mutex);
 
 	order_low_rank = ++order_seq;
@@ -290,12 +319,9 @@ static void test_handoff_to_highest_waiter(void)
 	/* Low (10) holds; medium (20) queues first, high (30) second.
 	 * The holder runs at the top waiter's priority, and the release
 	 * goes to the high thread although it came last. */
-	eas_thread_create(&order_low_thread, "ord_low", PRIO_LOW, order_low_stack,
-			  sizeof(order_low_stack), order_low_worker, NULL);
-	eas_thread_create(&order_mid_thread, "ord_mid", PRIO_BLOCKER, order_mid_stack,
-			  sizeof(order_mid_stack), order_mid_worker, NULL);
-	eas_thread_create(&order_high_thread, "ord_high", PRIO_HIGH, order_high_stack,
-			  sizeof(order_high_stack), order_high_worker, NULL);
+	helper_start(HELPER_LOW, "ord_low", PRIO_LOW, order_low_worker);
+	helper_start(HELPER_MID, "ord_mid", PRIO_BLOCKER, order_mid_worker);
+	helper_start(HELPER_HIGH, "ord_high", PRIO_HIGH, order_high_worker);
 
 	eas_tick_t deadline = eas_tick_get() + EAS_MS_TO_TICKS(1000);
 	while (!order_low_rank && (int32_t)(eas_tick_get() - deadline) < 0)
@@ -306,17 +332,11 @@ static void test_handoff_to_highest_waiter(void)
 	TEST_ASSERT_EQ(order_mid_rank, 2, "the medium thread was not second to get the lock (got)");
 	TEST_ASSERT_EQ(order_low_rank, 3, "the releasing thread did not come last (got)");
 
-	ksched_remove_from_ready(&order_low_thread);
-	ksched_remove_from_ready(&order_mid_thread);
-	ksched_remove_from_ready(&order_high_thread);
+	helper_park();
 	printk("  hand-off to the highest-priority waiter OK\n");
 }
 
 static struct eas_mutex lapse_mutex;
-static struct eas_thread lapse_low_thread;
-static struct eas_thread lapse_high_thread;
-static char lapse_low_stack[TEST_STACK_SMALL];
-static char lapse_high_stack[TEST_STACK_SMALL];
 static volatile int lapse_high_rc = 1; /* 0 would mean it got the lock */
 static volatile int lapse_low_prio;
 static volatile int lapse_done;
@@ -329,7 +349,7 @@ static void lapse_low_worker(void *arg)
 	/* The high thread queues at 10ms and gives up at 20ms; look at
 	 * our priority at 40ms, when nobody waits any more. */
 	eas_thread_sleep(40);
-	lapse_low_prio = eas_thread_get_priority(&lapse_low_thread);
+	lapse_low_prio = eas_thread_get_priority(eas_thread_current());
 	eas_mutex_unlock(&lapse_mutex);
 	lapse_done = 1;
 	for (;;)
@@ -354,10 +374,8 @@ static void test_waiter_timeout_lifts_the_boost(void)
 
 	/* Low (10) holds; high (30) queues, times out, and the holder
 	 * is its own priority again before it releases. */
-	eas_thread_create(&lapse_low_thread, "lap_low", PRIO_LOW, lapse_low_stack,
-			  sizeof(lapse_low_stack), lapse_low_worker, NULL);
-	eas_thread_create(&lapse_high_thread, "lap_high", PRIO_HIGH, lapse_high_stack,
-			  sizeof(lapse_high_stack), lapse_high_worker, NULL);
+	helper_start(HELPER_LOW, "lap_low", PRIO_LOW, lapse_low_worker);
+	helper_start(HELPER_HIGH, "lap_high", PRIO_HIGH, lapse_high_worker);
 
 	eas_tick_t deadline = eas_tick_get() + EAS_MS_TO_TICKS(1000);
 	while (!lapse_done && (int32_t)(eas_tick_get() - deadline) < 0)
@@ -366,9 +384,88 @@ static void test_waiter_timeout_lifts_the_boost(void)
 	TEST_ASSERT_EQ(lapse_high_rc, -ETIMEDOUT, "the waiter did not time out (got)");
 	TEST_ASSERT_EQ(lapse_low_prio, 10, "holder still boosted after its waiter gave up (got)");
 
-	ksched_remove_from_ready(&lapse_low_thread);
-	ksched_remove_from_ready(&lapse_high_thread);
+	helper_park();
 	printk("  waiter timeout lifts the boost OK\n");
+}
+
+/* ---- a chain of locks ----------------------------------------------------- */
+
+static struct eas_mutex chain_inner;
+static struct eas_mutex chain_outer;
+static volatile int chain_low_prio; /* the top holder's, chain complete */
+static volatile int chain_low_done;
+static volatile int chain_high_done;
+
+static void chain_low_worker(void *arg)
+{
+	(void)arg;
+	eas_mutex_lock(&chain_inner, EAS_MUTEX_WAIT_FOREVER);
+
+	/* Long enough for the medium thread to queue on this lock and
+	 * the high thread on the medium thread's (20ms). */
+	eas_thread_sleep(50);
+	chain_low_prio = eas_thread_get_priority(eas_thread_current());
+	eas_mutex_unlock(&chain_inner);
+	chain_low_done = 1;
+	for (;;)
+		eas_thread_sleep(1000);
+}
+
+static void chain_mid_worker(void *arg)
+{
+	(void)arg;
+	/* A lock of its own first, then the low thread's. */
+	eas_mutex_lock(&chain_outer, EAS_MUTEX_WAIT_FOREVER);
+	eas_thread_sleep(10);
+	eas_mutex_lock(&chain_inner, EAS_MUTEX_WAIT_FOREVER);
+	eas_mutex_unlock(&chain_inner);
+	eas_mutex_unlock(&chain_outer);
+	for (;;)
+		eas_thread_sleep(1000);
+}
+
+static void chain_high_worker(void *arg)
+{
+	(void)arg;
+	eas_thread_sleep(20);
+	/* Queues on the medium thread's lock, two holders away. */
+	eas_mutex_lock(&chain_outer, EAS_MUTEX_WAIT_FOREVER);
+	chain_high_done = 1;
+	eas_mutex_unlock(&chain_outer);
+	for (;;)
+		eas_thread_sleep(1000);
+}
+
+static void test_inheritance_through_a_chain(void)
+{
+	chain_low_prio = 0;
+	chain_low_done = chain_high_done = 0;
+	eas_mutex_init(&chain_inner);
+	eas_mutex_init(&chain_outer);
+
+	/* Low (10) holds the inner lock; medium (20) holds the outer one
+	 * and queues on the inner; high (30) queues on the outer.  The
+	 * high thread's priority has to reach the low thread through the
+	 * medium one. */
+	helper_start(HELPER_LOW, "ch_low", PRIO_LOW, chain_low_worker);
+	helper_start(HELPER_MID, "ch_mid", PRIO_BLOCKER, chain_mid_worker);
+	helper_start(HELPER_HIGH, "ch_high", PRIO_HIGH, chain_high_worker);
+
+	eas_tick_t deadline = eas_tick_get() + EAS_MS_TO_TICKS(1000);
+	while (!(chain_low_done && chain_high_done) && (int32_t)(eas_tick_get() - deadline) < 0)
+		eas_thread_sleep(10);
+
+	TEST_ASSERT_TRUE(chain_low_done, "the low thread never released (got)");
+	TEST_ASSERT_TRUE(chain_high_done, "the high thread never got the outer lock (got)");
+	TEST_ASSERT_EQ(chain_low_prio, 30,
+		       "the high thread's priority did not reach the low thread (got)");
+	TEST_ASSERT_EQ(eas_thread_get_priority(&helper_thread[HELPER_MID]), 20,
+		       "medium thread not back to its own priority (got)");
+	TEST_ASSERT_EQ(eas_thread_get_priority(&helper_thread[HELPER_LOW]), 10,
+		       "low thread not back to its own priority (got)");
+
+	helper_park();
+	printk("  inheritance through a chain of locks OK\n");
 }
 
 /* ---- scheduler-lock rejection -------------------------------------------- */
@@ -439,6 +536,7 @@ int test_mutex_run(void)
 	test_priority_inheritance();
 	test_handoff_to_highest_waiter();
 	test_waiter_timeout_lifts_the_boost();
+	test_inheritance_through_a_chain();
 	test_lock_rejected_while_scheduler_locked();
 
 	if (EAS_TEST_FAILURES() == 0)

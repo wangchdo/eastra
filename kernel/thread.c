@@ -195,9 +195,10 @@ void eas_thread_set_priority(struct eas_thread *thread, int priority)
 
 	/* Preemption point: run immediately when the change made a
 	 * ready thread outrank the current one.  (Never fires for the
-	 * priority-inheritance callers: inheritance only ever raises
-	 * the holder to the blocker's -- i.e. the current thread's --
-	 * priority, and disinheritance lowers the current thread.) */
+	 * priority-inheritance callers in mutex.c: inheritance only ever
+	 * raises a holder to the blocker's -- i.e. the current thread's
+	 * -- priority, and what a release or a departing waiter lets a
+	 * thread drop to is never above it.) */
 	if (switch_required)
 		eas_sched_yield();
 }

@@ -78,6 +78,21 @@ void ksched_add_to_suspend(struct eas_thread *thread);
 bool ksched_wakeup(struct eas_thread *thread);
 
 /**
+ * @brief Queue a thread on a mutex it has to wait for.
+ *
+ * The first half of a blocking eas_mutex_lock(), on its own so that
+ * it can be driven without the context switch that follows in the
+ * lock: the priority of @p thread -- and of the waiters it carries --
+ * is passed up the chain of holders, the thread leaves the ready
+ * queue and joins the mutex's queue, and its waiting_on is set.
+ * Implemented in mutex.c.  Caller holds the IRQ lock.
+ *
+ * @param mutex   The lock @p thread waits for.
+ * @param thread  The would-be holder.
+ */
+void kmutex_enqueue(struct eas_mutex *mutex, struct eas_thread *thread);
+
+/**
  * @brief A mutex waiter is leaving its queue without the lock.
  *
  * Called by the scheduler (the tick on a timeout, the detach paths

@@ -13,8 +13,9 @@
  * raised to that of the blocker until it releases -- and until every
  * such waiter is gone: a release hands the lock to the
  * highest-priority waiter, who answers to the waiters still queued
- * behind it.  Recursive locks by the holder are supported via an
- * internal count.
+ * behind it.  A waiter that holds a lock of its own passes the
+ * priority on, through the chain of locks up to a running thread.
+ * Recursive locks by the holder are supported via an internal count.
  *
  * @c eas_mutex_lock() may block; it is not callable from ISR context.
  * Neither is @c eas_mutex_unlock().
