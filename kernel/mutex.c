@@ -10,12 +10,29 @@
  * Ported from little-os wait.c; adapted to the eastra scheduler
  * (eas_enter_critical/exit, ksched_*, mlist, eas_thread_set_priority).
  *
- * Priority inheritance:
- *   - On block, the holder's effective priority is raised to the
- *     blocker's if higher (mutexholder_priority_inherit).
- *   - On release, the holder's priority is recomputed as the max of
- *     its base priority and the max_priority of every mutex it still
- *     holds (current_thread_priority_disinherit).
+ * Priority inheritance answers one question for the holder of a
+ * mutex: what is the highest priority waiting on it?  It is read off
+ * the queue of waiters whenever it matters and never cached, because
+ * waiters come and go behind this file's back -- a release wakes one
+ * and leaves the rest queued, a timeout runs out in ksched_tick(),
+ * a thread is deleted:
+ *
+ *   - A thread that blocks raises the holder to its own priority
+ *     (mutexholder_priority_inherit()).
+ *   - A thread that takes a lock with waiters still queued on it --
+ *     the one a release just woke, as a rule -- answers to them from
+ *     its first instruction inside the critical section.
+ *   - A release wakes the highest-priority waiter, first of its
+ *     class, and the releasing thread drops to the highest priority
+ *     still waiting on any mutex it holds
+ *     (mutexholder_priority_restore()).
+ *   - A waiter that leaves the queue without the lock -- its timeout
+ *     ran out, or it is being deleted -- takes its priority back off
+ *     the holder (kmutex_waiter_withdraw(), on the scheduler's call).
+ *
+ * Inheritance does not travel along a chain: a holder that is itself
+ * blocked on another mutex passes on only the priority it had when
+ * it blocked.
  */
 
 #include <errno.h>
@@ -28,6 +45,65 @@
 #include <eas/mutex.h>
 #include <eas/thread.h>
 #include <sched.h>
+
+/** The highest priority on @p mutex's queue; 0 when nobody waits. */
+static uint8_t waiters_priority(struct eas_mutex *mutex)
+{
+	uint8_t priority = 0;
+	struct mlist_node *pos;
+
+	mlist_for_each(&mutex->waiters, pos) {
+		struct eas_thread *t = mlist_entry(pos, struct eas_thread, wait_node);
+
+		if (t->sched_priority > priority)
+			priority = t->sched_priority;
+	}
+	return priority;
+}
+
+/** The waiter a release wakes: the first of the highest priority. */
+static struct eas_thread *waiters_head(struct eas_mutex *mutex)
+{
+	struct eas_thread *head = NULL;
+	struct mlist_node *pos;
+
+	mlist_for_each(&mutex->waiters, pos) {
+		struct eas_thread *t = mlist_entry(pos, struct eas_thread, wait_node);
+
+		if (head == NULL || t->sched_priority > head->sched_priority)
+			head = t;
+	}
+	return head;
+}
+
+/** The priority @p holder runs at: its own, or the highest priority
+ *  waiting on a mutex it holds, whichever is higher. */
+static uint8_t holder_priority(struct eas_thread *holder)
+{
+	uint8_t priority = holder->init_priority;
+	struct mlist_node *pos;
+
+	mlist_for_each(&holder->mutex_list, pos) {
+		struct eas_mutex *m = mlist_entry(pos, struct eas_mutex, list_node);
+		uint8_t waiting = waiters_priority(m);
+
+		if (waiting > priority)
+			priority = waiting;
+	}
+	return priority;
+}
+
+/** Drop @p holder to the priority its queues still call for.
+ *  eas_thread_set_priority() re-queues a ready holder; it yields only
+ *  when the change made a ready thread outrank the current one, which
+ *  a drop never does. */
+static void mutexholder_priority_restore(struct eas_thread *holder)
+{
+	uint8_t priority = holder_priority(holder);
+
+	if (priority != holder->sched_priority)
+		eas_thread_set_priority(holder, priority);
+}
 
 /*
  * Raise the holder's effective priority to @p new_priority if it is
@@ -43,45 +119,9 @@ static inline void mutexholder_priority_inherit(struct eas_mutex *mutex, uint8_t
 		eas_thread_set_priority(holder, new_priority);
 }
 
-/*
- * Track the highest priority among threads waiting on @p mutex; used
- * to restore the holder's priority on release.  Higher numeric value
- * = higher priority, so we keep the maximum.
- */
-static inline void mutex_maxtaskpriority_update(struct eas_mutex *mutex, uint8_t priority)
-{
-	if (priority > mutex->max_priority)
-		mutex->max_priority = priority;
-}
-
-/*
- * Restore the current thread's effective priority after releasing a
- * mutex: walk every mutex it still holds, take the highest (max)
- * max_priority among them, and fall back to the thread's base
- * priority if it holds nothing.
- */
-static void current_thread_priority_disinherit(void)
-{
-	struct eas_thread *cur = g_current_thread;
-	uint8_t priority = cur->init_priority;
-
-	if (!mlist_is_empty(&cur->mutex_list)) {
-		struct mlist_node *pos;
-		mlist_for_each(&cur->mutex_list, pos) {
-			struct eas_mutex *m = mlist_entry(pos, struct eas_mutex, list_node);
-			if (m->max_priority > priority)
-				priority = m->max_priority;
-		}
-	}
-
-	if (priority != cur->sched_priority)
-		eas_thread_set_priority(cur, priority);
-}
-
 static inline void mutex_reset(struct eas_mutex *mutex)
 {
 	mutex->lock_count = 0;
-	mutex->max_priority = 0;
 	mutex->holder = NULL;
 	mlist_node_init(&mutex->list_node);
 }
@@ -92,18 +132,15 @@ int eas_mutex_init(struct eas_mutex *mutex)
 		return -EINVAL;
 
 	mlist_init(&mutex->waiters);
-	mutex->holder = NULL;
-	mutex->lock_count = 0;
-	mutex->max_priority = 0;
-	mlist_node_init(&mutex->list_node);
+	mutex_reset(mutex);
 	return 0;
 }
 
 int eas_mutex_lock(struct eas_mutex *mutex, eas_tick_t timeout)
 {
-	if (mutex == NULL)
-		return -EINVAL;
-	if (arch_in_isr())
+	/* No thread to own a lock from an ISR or before the scheduler
+	 * has started one. */
+	if (mutex == NULL || arch_in_isr() || g_current_thread == NULL)
 		return -EINVAL;
 
 	struct eas_thread *cur = g_current_thread;
@@ -112,7 +149,7 @@ int eas_mutex_lock(struct eas_mutex *mutex, eas_tick_t timeout)
 	 * deadline - now, so a wake-up that loses the race (the mutex is
 	 * released but re-taken before this thread runs) cannot
 	 * double-count its elapsed time -- shrinking a relative timeout
-	 * by the span since entry compounded and timed out early. */
+	 * by the span since entry compounded and timed out early.*/
 	eas_tick_t deadline = eas_tick_get() + timeout;
 
 	for (;;) {
@@ -122,6 +159,10 @@ int eas_mutex_lock(struct eas_mutex *mutex, eas_tick_t timeout)
 			mutex->lock_count = 1;
 			mutex->holder = cur;
 			mlist_prepend(&cur->mutex_list, &mutex->list_node);
+			/* Waiters a release left queued behind the one it woke,
+			 * if this is that one; whoever gets here answers to
+			 * them from now on. */
+			mutexholder_priority_inherit(mutex, waiters_priority(mutex));
 			eas_exit_critical(key);
 			return 0;
 		}
@@ -142,7 +183,7 @@ int eas_mutex_lock(struct eas_mutex *mutex, eas_tick_t timeout)
 		 * return without switching, and the retry loop would
 		 * re-unlink an already unlinked state node (list
 		 * corruption).  Non-blocking successes (free mutex,
-		 * recursive lock) still work under the lock. */
+		 * recursive lock) still work under the lock.*/
 		if (eas_sched_locked()) {
 			eas_exit_critical(key);
 			return -EDEADLK;
@@ -157,7 +198,7 @@ int eas_mutex_lock(struct eas_mutex *mutex, eas_tick_t timeout)
 		mutexholder_priority_inherit(mutex, cur->sched_priority);
 		ksched_remove_from_ready(cur);
 		mlist_append(&mutex->waiters, &cur->wait_node);
-		mutex_maxtaskpriority_update(mutex, cur->sched_priority);
+		cur->waiting_on = mutex;
 		if (EAS_MUTEX_WAIT_FOREVER != timeout)
 			ksched_add_to_delay(cur, deadline - eas_tick_get());
 		/* Registered: release before switching away (see sched.c). */
@@ -171,7 +212,7 @@ int eas_mutex_lock(struct eas_mutex *mutex, eas_tick_t timeout)
 
 int eas_mutex_unlock(struct eas_mutex *mutex)
 {
-	if (mutex == NULL)
+	if (mutex == NULL || arch_in_isr() || g_current_thread == NULL)
 		return -EINVAL;
 
 	struct eas_thread *cur = g_current_thread;
@@ -186,15 +227,15 @@ int eas_mutex_unlock(struct eas_mutex *mutex)
 	if (mutex->lock_count == 0) {
 		mutex->holder = NULL;
 		mlist_remove(&mutex->list_node);
-		current_thread_priority_disinherit();
+		mutexholder_priority_restore(cur);
 
-		/* Wake one waiter (FIFO); it will acquire the mutex on its
-		 * next loop iteration. */
-		struct mlist_node *node = mlist_peek_head(&mutex->waiters);
-		if (node != NULL) {
-			struct eas_thread *thread = mlist_entry(node, struct eas_thread, wait_node);
+		/* Hand the lock to the highest-priority waiter (it acquires
+		 * it on its next loop iteration); the rest stay queued for
+		 * whoever holds it next. */
+		struct eas_thread *thread = waiters_head(mutex);
+
+		if (thread != NULL)
 			switch_required = ksched_wakeup(thread);
-		}
 
 		mutex_reset(mutex);
 	}
@@ -208,20 +249,33 @@ int eas_mutex_unlock(struct eas_mutex *mutex)
 	return 0;
 }
 
+void kmutex_waiter_withdraw(struct eas_thread *thread)
+{
+	struct eas_mutex *mutex = thread->waiting_on;
+	struct eas_thread *holder = mutex->holder;
+
+	thread->waiting_on = NULL;
+	/* A holder that is gone (the lock is being handed on) has
+	 * nothing to answer for. */
+	if (holder != NULL)
+		mutexholder_priority_restore(holder);
+}
+
 bool eas_mutex_force_release(struct eas_mutex *mutex)
 {
 	/* Only ever called (IRQ-locked, from the exit/delete path) for
 	 * a mutex whose holder is terminating, so there is no
-	 * disinheritance to undo for it. */
+	 * disinheritance to undo for it: the waiters have nobody to
+	 * answer to from here until one of them takes the lock. */
 	bool switch_required = false;
+	struct eas_thread *thread;
 
 	mlist_remove(&mutex->list_node);
+	mutex->holder = NULL;
 
-	struct mlist_node *node = mlist_peek_head(&mutex->waiters);
-	if (node != NULL) {
-		struct eas_thread *thread = mlist_entry(node, struct eas_thread, wait_node);
+	thread = waiters_head(mutex);
+	if (thread != NULL)
 		switch_required = ksched_wakeup(thread);
-	}
 
 	mutex_reset(mutex);
 	return switch_required;

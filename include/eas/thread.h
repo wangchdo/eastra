@@ -74,6 +74,8 @@ typedef void (*eas_thread_entry_t)(void *arg);
 #error "EAS_THREAD_PRIO_* must stay below CONFIG_NR_PRIORITIES"
 #endif
 
+struct eas_mutex;
+
 struct eas_thread {
 	void *sp; /* saved stack pointer (arch-owned) */
 	uint8_t sched_priority;
@@ -93,6 +95,11 @@ struct eas_thread {
 	struct mlist_node state_node;
 	struct mlist_node wait_node;
 	struct mlist mutex_list;
+	/** The mutex this thread is queued on, NULL otherwise: how the
+	 *  scheduler finds the holder whose priority a departing waiter
+	 *  carried (a timeout in the tick, a deleted thread).  No other
+	 *  wait raises anyone's priority. */
+	struct eas_mutex *waiting_on;
 	/* Event-group wait state: meaningful only while the thread is
 	 * parked on an event waiters list (eas_event_wait/set). */
 	uint32_t event_flags;

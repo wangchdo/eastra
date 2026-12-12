@@ -78,6 +78,19 @@ void ksched_add_to_suspend(struct eas_thread *thread);
 bool ksched_wakeup(struct eas_thread *thread);
 
 /**
+ * @brief A mutex waiter is leaving its queue without the lock.
+ *
+ * Called by the scheduler (the tick on a timeout, the detach paths
+ * on a deleted thread) with the IRQ lock held, for a thread whose
+ * waiting_on is set.  Implemented in mutex.c: the holder of that
+ * mutex drops to the highest priority still waiting on it and on
+ * every other mutex it holds.  Clears waiting_on.
+ *
+ * @param thread  The departing waiter.
+ */
+void kmutex_waiter_withdraw(struct eas_thread *thread);
+
+/**
  * @brief Unlink @p thread from every scheduling/wait list it is on.
  *
  * One call covers the ready queue, the delay list, the deferred-ready

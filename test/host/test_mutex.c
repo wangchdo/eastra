@@ -18,10 +18,16 @@
  *   - lock NO_WAIT when held by another returns error
  *   - lock rejected from ISR context
  *   - lock rejected while preemption is disabled (-EDEADLK)
+ *   - lock rejected while there is no current thread (before the
+ *     scheduler starts)
+ *   - unlock rejected from ISR context
  *   - priority inheritance: holder's priority raised when a higher-
  *     priority thread blocks
  *   - priority disinheritance: holder's priority restored on release
  *   - unlock wakes one staged waiter
+ *   - with several waiters: the release wakes the highest-priority
+ *     one, the holder answers to the waiters left queued, and a
+ *     waiter that times out takes its priority back off the holder
  */
 
 #include <assert.h>
@@ -36,6 +42,7 @@
 #include <errno.h>
 
 #include "init.h"
+#include <clock.h>
 #include <sched.h>
 
 static struct eas_thread threads[4];
@@ -212,6 +219,175 @@ static void test_unlock_wakes_one_waiter(void)
 	puts("  unlock wakes one waiter OK");
 }
 
+/* ---- several waiters ---------------------------------------------------- *
+ *
+ * A release wakes one waiter; the others stay queued, and whoever
+ * holds the lock from then on answers to them.  The blocking branch
+ * of eas_mutex_lock() needs the context switch the host stub cannot
+ * perform from one call site, so block_on() does what that branch
+ * does before it yields. */
+
+static void block_on(struct eas_thread *t, struct eas_mutex *m)
+{
+	if (m->holder != NULL && t->sched_priority > m->holder->sched_priority)
+		eas_thread_set_priority(m->holder, t->sched_priority);
+	ksched_remove_from_ready(t);
+	mlist_append(&m->waiters, &t->wait_node);
+	t->waiting_on = m;
+}
+
+/* The clock interrupt: advance the tick and let it wake whoever is due. */
+static void tick(eas_tick_t ticks)
+{
+	eas_host_set_isr(true);
+	kclock_tick_inc(ticks);
+	ksched_tick();
+	eas_host_set_isr(false);
+	g_switch_target = NULL;
+}
+
+/*
+ * A waiter that gives up -- here its timeout runs out in the tick --
+ * takes its priority back off the holder: nobody waits any more, so
+ * the holder is nobody's proxy.
+ */
+static void test_waiter_timeout_lifts_the_boost(void)
+{
+	struct eas_mutex m;
+	struct eas_thread *saved = g_current_thread;
+
+	eas_mutex_init(&m);
+
+	/* threads[0] is low (10) and holds the mutex. */
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+
+	block_on(&threads[1], &m); /* high (30), for 10 ticks */
+	ksched_add_to_delay(&threads[1], 10);
+	assert(threads[0].sched_priority == 30);
+
+	tick(11);
+
+	assert(!mlist_node_in_list(&threads[1].wait_node));
+	assert(ksched_thread_is_ready(&threads[1]));
+	assert(threads[0].sched_priority == 10);
+
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(arch_irq_enabled());
+	g_current_thread = saved;
+
+	puts("  waiter timeout lifts the boost OK");
+}
+
+/*
+ * The rule behind it, whichever way the queue was left: a thread that
+ * takes a lock with waiters on it runs at the highest of their
+ * priorities until it releases.
+ */
+static void test_holder_answers_to_queued_waiters(void)
+{
+	struct eas_mutex m;
+	struct eas_thread *saved = g_current_thread;
+
+	eas_mutex_init(&m);
+
+	/* The lock is free, a high thread (30) is queued on it, and a
+	 * medium thread (20) comes along. */
+	block_on(&threads[1], &m);
+	g_current_thread = &threads[2];
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+	assert(threads[2].sched_priority == 30);
+
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(threads[2].sched_priority == 20);
+	assert(ksched_thread_is_ready(&threads[1]));
+	assert(arch_irq_enabled());
+	g_current_thread = saved;
+
+	puts("  holder answers to queued waiters OK");
+}
+
+/*
+ * A release hands the lock to the highest-priority waiter, not to the
+ * oldest one: with a medium thread queued ahead of a high thread, the
+ * high thread is the one woken.
+ */
+static void test_unlock_wakes_highest_waiter(void)
+{
+	struct eas_mutex m;
+	struct eas_thread *saved = g_current_thread;
+
+	eas_mutex_init(&m);
+
+	/* threads[0] is low (10) and holds the mutex. */
+	g_current_thread = &threads[0];
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+
+	block_on(&threads[2], &m); /* medium (20): queued first */
+	block_on(&threads[1], &m); /* high (30): queued second */
+	assert(threads[0].sched_priority == 30);
+
+	assert(eas_mutex_unlock(&m) == 0);
+
+	assert(ksched_thread_is_ready(&threads[1]));
+	assert(!ksched_thread_is_ready(&threads[2]));
+	assert(mlist_length(&m.waiters) == 1);
+	assert(threads[0].sched_priority == 10);
+
+	/* The woken high thread takes the lock, the medium thread still
+	 * queued behind it, and gives it up in turn. */
+	assert(g_current_thread == &threads[1]);
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+	assert(m.holder == &threads[1]);
+	assert(eas_mutex_unlock(&m) == 0);
+	assert(ksched_thread_is_ready(&threads[2]));
+	assert(mlist_is_empty(&m.waiters));
+	assert(arch_irq_enabled());
+	g_current_thread = saved;
+
+	puts("  unlock wakes the highest-priority waiter OK");
+}
+
+/*
+ * Before the scheduler starts there is no thread to own a lock.
+ */
+static void test_lock_rejected_without_current_thread(void)
+{
+	struct eas_mutex m;
+	struct eas_thread *saved = g_current_thread;
+	int ret;
+
+	eas_mutex_init(&m);
+
+	g_current_thread = NULL;
+	ret = eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT);
+	g_current_thread = saved;
+
+	assert(ret == -EINVAL);
+	assert(m.holder == NULL);
+
+	puts("  lock rejected without a current thread OK");
+}
+
+static void test_unlock_rejected_in_isr(void)
+{
+	struct eas_mutex m;
+	int ret;
+
+	eas_mutex_init(&m);
+	assert(eas_mutex_lock(&m, EAS_MUTEX_NO_WAIT) == 0);
+
+	eas_host_set_isr(true);
+	ret = eas_mutex_unlock(&m);
+	eas_host_set_isr(false);
+
+	assert(ret == -EINVAL);
+	assert(m.lock_count == 1); /* still held by its owner */
+	assert(eas_mutex_unlock(&m) == 0);
+
+	puts("  unlock rejected in ISR OK");
+}
+
 static void test_lock_rejected_while_scheduler_locked(void)
 {
 	struct eas_mutex m;
@@ -319,6 +495,11 @@ int main(void)
 	test_lock_rejected_in_isr();
 	test_lock_rejected_while_scheduler_locked();
 	test_unlock_wakes_one_waiter();
+	test_waiter_timeout_lifts_the_boost();
+	test_holder_answers_to_queued_waiters();
+	test_unlock_wakes_highest_waiter();
+	test_lock_rejected_without_current_thread();
+	test_unlock_rejected_in_isr();
 	test_priority_inheritance();
 
 	puts("All mutex tests passed.");

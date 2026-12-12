@@ -234,6 +234,20 @@ unsigned int eas_cpu_load_pct(void)
 	return g_load_busy_pct;
 }
 
+/** Take @p thread off the wait queue it is parked on, if any.  A
+ *  mutex hears that its waiter is leaving -- after the removal, so
+ *  that the waiter counts for nothing any more: the holder's boost
+ *  may have answered to it (kmutex_waiter_withdraw()).  Caller holds
+ *  the IRQ lock. */
+static void wait_dequeue(struct eas_thread *thread)
+{
+	if (!mlist_node_in_list(&thread->wait_node))
+		return;
+	mlist_remove(&thread->wait_node);
+	if (thread->waiting_on != NULL)
+		kmutex_waiter_withdraw(thread);
+}
+
 /* Per-tick delay-list processing, called straight from the kernel
  * clock ISR (clock.c).  Formerly this ran through a 1-tick
  * self-rearming ktimer, which cost every tick two timer-list
@@ -291,8 +305,7 @@ void ksched_tick(void)
 		if (CLOCK_EXPIRED(thread->expire_ticks, cur_ticks)) {
 			mlist_remove(&thread->state_node);
 
-			if (mlist_node_in_list(&thread->wait_node))
-				mlist_remove(&thread->wait_node);
+			wait_dequeue(thread);
 
 			if (ksched_add_to_ready(thread))
 				switch_required = true;
@@ -389,9 +402,7 @@ static void state_dequeue(struct eas_thread *thread)
 
 bool ksched_wakeup(struct eas_thread *thread)
 {
-	if (mlist_node_in_list(&thread->wait_node)) {
-		mlist_remove(&thread->wait_node);
-	}
+	wait_dequeue(thread);
 
 	state_dequeue(thread);
 	return ksched_add_to_ready(thread);
@@ -432,8 +443,7 @@ void ksched_detach_thread(struct eas_thread *thread)
 	 * state_dequeue resolves the owning list via the node itself
 	 * (ready queue, delay list, deferred-ready lot, stopped list
 	 * alike) and keeps the ready bitmap honest. */
-	if (mlist_node_in_list(&thread->wait_node))
-		mlist_remove(&thread->wait_node);
+	wait_dequeue(thread);
 	state_dequeue(thread);
 }
 

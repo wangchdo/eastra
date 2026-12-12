@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Copyright (c) 2026 Chengdong Wang <wangcd91@gmail.com>
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -16,6 +16,9 @@
  *   - blocking lock with hand-off
  *   - priority inheritance: a high-priority thread blocking on a
  *     mutex held by a low-priority thread boosts the holder
+ *   - with several waiters: the release goes to the highest-priority
+ *     one, and a waiter that times out takes its priority back off
+ *     the holder
  */
 
 #include <errno.h>
@@ -224,6 +227,150 @@ static void test_priority_inheritance(void)
 	printk("  priority inheritance OK\n");
 }
 
+/* ---- several waiters ----------------------------------------------------- */
+
+static struct eas_mutex order_mutex;
+static struct eas_thread order_low_thread;
+static struct eas_thread order_mid_thread;
+static struct eas_thread order_high_thread;
+static char order_low_stack[TEST_STACK_SMALL];
+static char order_mid_stack[TEST_STACK_SMALL];
+static char order_high_stack[TEST_STACK_SMALL];
+static volatile int order_seq; /* who got the lock, in order */
+static volatile int order_low_rank;
+static volatile int order_mid_rank;
+static volatile int order_high_rank;
+static volatile int order_low_prio; /* the holder's priority with both queued */
+
+static void order_low_worker(void *arg)
+{
+	(void)arg;
+	eas_mutex_lock(&order_mutex, EAS_MUTEX_WAIT_FOREVER);
+
+	/* Long enough for the medium thread (10ms) and then the high
+	 * thread (20ms) to queue behind us. */
+	eas_thread_sleep(40);
+	order_low_prio = eas_thread_get_priority(&order_low_thread);
+	eas_mutex_unlock(&order_mutex);
+
+	order_low_rank = ++order_seq;
+	for (;;)
+		eas_thread_sleep(1000);
+}
+
+static void order_mid_worker(void *arg)
+{
+	(void)arg;
+	eas_thread_sleep(10); /* queues first */
+	eas_mutex_lock(&order_mutex, EAS_MUTEX_WAIT_FOREVER);
+	order_mid_rank = ++order_seq;
+	eas_mutex_unlock(&order_mutex);
+	for (;;)
+		eas_thread_sleep(1000);
+}
+
+static void order_high_worker(void *arg)
+{
+	(void)arg;
+	eas_thread_sleep(20); /* queues second */
+	eas_mutex_lock(&order_mutex, EAS_MUTEX_WAIT_FOREVER);
+	order_high_rank = ++order_seq;
+	eas_mutex_unlock(&order_mutex);
+	for (;;)
+		eas_thread_sleep(1000);
+}
+
+static void test_handoff_to_highest_waiter(void)
+{
+	order_seq = 0;
+	order_low_rank = order_mid_rank = order_high_rank = 0;
+	order_low_prio = 0;
+	eas_mutex_init(&order_mutex);
+
+	/* Low (10) holds; medium (20) queues first, high (30) second.
+	 * The holder runs at the top waiter's priority, and the release
+	 * goes to the high thread although it came last. */
+	eas_thread_create(&order_low_thread, "ord_low", PRIO_LOW, order_low_stack,
+			  sizeof(order_low_stack), order_low_worker, NULL);
+	eas_thread_create(&order_mid_thread, "ord_mid", PRIO_BLOCKER, order_mid_stack,
+			  sizeof(order_mid_stack), order_mid_worker, NULL);
+	eas_thread_create(&order_high_thread, "ord_high", PRIO_HIGH, order_high_stack,
+			  sizeof(order_high_stack), order_high_worker, NULL);
+
+	eas_tick_t deadline = eas_tick_get() + EAS_MS_TO_TICKS(1000);
+	while (!order_low_rank && (int32_t)(eas_tick_get() - deadline) < 0)
+		eas_thread_sleep(10);
+
+	TEST_ASSERT_EQ(order_low_prio, 30, "holder not at the top waiter's priority (got)");
+	TEST_ASSERT_EQ(order_high_rank, 1, "the high thread was not first to get the lock (got)");
+	TEST_ASSERT_EQ(order_mid_rank, 2, "the medium thread was not second to get the lock (got)");
+	TEST_ASSERT_EQ(order_low_rank, 3, "the releasing thread did not come last (got)");
+
+	ksched_remove_from_ready(&order_low_thread);
+	ksched_remove_from_ready(&order_mid_thread);
+	ksched_remove_from_ready(&order_high_thread);
+	printk("  hand-off to the highest-priority waiter OK\n");
+}
+
+static struct eas_mutex lapse_mutex;
+static struct eas_thread lapse_low_thread;
+static struct eas_thread lapse_high_thread;
+static char lapse_low_stack[TEST_STACK_SMALL];
+static char lapse_high_stack[TEST_STACK_SMALL];
+static volatile int lapse_high_rc = 1; /* 0 would mean it got the lock */
+static volatile int lapse_low_prio;
+static volatile int lapse_done;
+
+static void lapse_low_worker(void *arg)
+{
+	(void)arg;
+	eas_mutex_lock(&lapse_mutex, EAS_MUTEX_WAIT_FOREVER);
+
+	/* The high thread queues at 10ms and gives up at 20ms; look at
+	 * our priority at 40ms, when nobody waits any more. */
+	eas_thread_sleep(40);
+	lapse_low_prio = eas_thread_get_priority(&lapse_low_thread);
+	eas_mutex_unlock(&lapse_mutex);
+	lapse_done = 1;
+	for (;;)
+		eas_thread_sleep(1000);
+}
+
+static void lapse_high_worker(void *arg)
+{
+	(void)arg;
+	eas_thread_sleep(10);
+	lapse_high_rc = eas_mutex_lock(&lapse_mutex, EAS_MS_TO_TICKS(10));
+	for (;;)
+		eas_thread_sleep(1000);
+}
+
+static void test_waiter_timeout_lifts_the_boost(void)
+{
+	lapse_high_rc = 1;
+	lapse_low_prio = 0;
+	lapse_done = 0;
+	eas_mutex_init(&lapse_mutex);
+
+	/* Low (10) holds; high (30) queues, times out, and the holder
+	 * is its own priority again before it releases. */
+	eas_thread_create(&lapse_low_thread, "lap_low", PRIO_LOW, lapse_low_stack,
+			  sizeof(lapse_low_stack), lapse_low_worker, NULL);
+	eas_thread_create(&lapse_high_thread, "lap_high", PRIO_HIGH, lapse_high_stack,
+			  sizeof(lapse_high_stack), lapse_high_worker, NULL);
+
+	eas_tick_t deadline = eas_tick_get() + EAS_MS_TO_TICKS(1000);
+	while (!lapse_done && (int32_t)(eas_tick_get() - deadline) < 0)
+		eas_thread_sleep(10);
+
+	TEST_ASSERT_EQ(lapse_high_rc, -ETIMEDOUT, "the waiter did not time out (got)");
+	TEST_ASSERT_EQ(lapse_low_prio, 10, "holder still boosted after its waiter gave up (got)");
+
+	ksched_remove_from_ready(&lapse_low_thread);
+	ksched_remove_from_ready(&lapse_high_thread);
+	printk("  waiter timeout lifts the boost OK\n");
+}
+
 /* ---- scheduler-lock rejection -------------------------------------------- */
 
 static struct eas_mutex edeadlk_other;
@@ -290,6 +437,8 @@ int test_mutex_run(void)
 	test_unlock_by_non_holder();
 	test_blocking_handoff();
 	test_priority_inheritance();
+	test_handoff_to_highest_waiter();
+	test_waiter_timeout_lifts_the_boost();
 	test_lock_rejected_while_scheduler_locked();
 
 	if (EAS_TEST_FAILURES() == 0)
