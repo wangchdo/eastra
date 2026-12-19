@@ -20,6 +20,7 @@
 
 #include <eas/shell.h>
 #include <eas/sys/printk.h>
+#include <eas/thread.h>
 
 #include "test_kernel.h"
 
@@ -30,6 +31,12 @@ static void test_kernel_cmd(struct eas_shell_cmd *self, uint32_t argc, char *arg
 	(void)argv;
 
 	int total = 0;
+
+#ifdef CONFIG_ARCH_TRICORE
+	/* Allow idle to reap threads that exited before this run. */
+	eas_thread_sleep(20);
+	unsigned int before = test_tricore_free_csa();
+#endif
 
 	printk("\n[test_kernel] running all kernel tests...\n");
 
@@ -42,6 +49,16 @@ static void test_kernel_cmd(struct eas_shell_cmd *self, uint32_t argc, char *arg
 	total += test_msgq_run();
 	total += test_work_run();
 	total += test_fp_run();
+
+#ifdef CONFIG_ARCH_TRICORE
+	eas_thread_sleep(20);
+	unsigned int after = test_tricore_free_csa();
+
+	printk("[test_kernel] CSA free before=%u after=%u %s\n", before, after,
+	       before == after ? "PASS" : "FAIL");
+	if (after != before)
+		total++;
+#endif
 
 	if (total == 0)
 		printk("\n[test_kernel] ALL PASSED\n");

@@ -31,7 +31,6 @@
 #include <eas/thread.h>
 
 #include <eas/kernel.h>
-#include <sched.h>
 
 #include "test_kernel.h"
 
@@ -195,8 +194,8 @@ static void test_blocking_get(void)
 	TEST_ASSERT_EQ(consumer_got, 1, "blocked consumer not woken by producer");
 	TEST_ASSERT_EQ(consumer_val, 0xCAFEBABE, "message corrupted across hand-off");
 
-	ksched_remove_from_ready(&consumer_thread);
-	ksched_remove_from_ready(&producer_thread);
+	eas_thread_delete(&consumer_thread);
+	eas_thread_delete(&producer_thread);
 	printk("  blocking get OK\n");
 }
 
@@ -256,8 +255,8 @@ static void test_blocking_put(void)
 
 	TEST_ASSERT_EQ(producer_done, 1, "blocked producer not woken by consumer");
 
-	ksched_remove_from_ready(&blocked_producer_thread);
-	ksched_remove_from_ready(&drainer_thread);
+	eas_thread_delete(&blocked_producer_thread);
+	eas_thread_delete(&drainer_thread);
 	printk("  blocking put OK\n");
 }
 
@@ -318,8 +317,8 @@ static void test_multi_message_handoff(void)
 	TEST_ASSERT_TRUE(multi_recv_done, "receiver did not finish");
 	TEST_ASSERT_EQ(multi_failures, 0, "multi-message hand-off saw wrong data");
 
-	ksched_remove_from_ready(&multi_sender_thread);
-	ksched_remove_from_ready(&multi_recv_thread);
+	eas_thread_delete(&multi_sender_thread);
+	eas_thread_delete(&multi_recv_thread);
 	printk("  multi-message hand-off OK\n");
 }
 
@@ -355,7 +354,7 @@ static void test_get_timeout(void)
 
 	TEST_ASSERT_EQ(timeout_ret, -ETIMEDOUT, "get did not time out");
 
-	ksched_remove_from_ready(&timeout_thread);
+	eas_thread_delete(&timeout_thread);
 	printk("  get timeout OK\n");
 }
 

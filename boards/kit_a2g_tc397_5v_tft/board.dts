@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/dts-v1/;
+#include "tc3xx/tc397.dtsi"
+
+/ {
+	model = "Infineon KIT_A2G_TC397_5V_TFT";
+	compatible = "infineon,kit-a2g-tc397-5v-tft";
+	aliases {
+		serial0 = &asclin0;
+		pmic = &qspi2;
+	};
+	chosen {
+		stdout-path = "serial0:115200n8";
+		eas,display = &lcd;
+	};
+	lcd: display {
+		compatible = "infineon,tc397-tft";
+		width = <320>;
+		height = <240>;
+		/* Board's serial-to-parallel LCD bridge, not ordinary 9-bit SPI. */
+		cs-pin = <20 6>;
+		sclk-pin = <20 13>;
+		mosi-pin = <20 14>;
+		backlight-pin = <15 0>;
+	};
+};
+
+&asclin0 { status = "okay"; };
+
+&qspi2 {
+	status = "okay";
+	/* Port, pin, output alternate (MISO: MRST input select), pad driver. */
+	sclk-pin = <15 8 3 2>;
+	mosi-pin = <15 6 3 3>;
+	miso-pin = <15 7 1 3>;
+	pmic: pmic@1 {
+		compatible = "infineon,tlf35584";
+		reg = <1>; /* SLSO1 */
+		cs-pin = <14 2 3 0>;
+	};
+};

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config ARCH_TRICORE
+	bool
+	default y
+	select ARCH_THREAD_CLEANUP
+	help
+	  Single-core TriCore TC1.6.2 supervisor-mode port. Contexts use
+	  the hardware CSA pool; interrupts remain masked inside handlers.
+
+config TRICORE_MCPU
+	string
+	default "tc39xx"
+
+config TRICORE_CSA_COUNT
+	int "Number of 64-byte hardware context records"
+	range 64 2048
+	default 512
+	help
+	  Shared by function calls, traps and suspended threads. Eight
+	  records are reserved for the context-depletion trap path.

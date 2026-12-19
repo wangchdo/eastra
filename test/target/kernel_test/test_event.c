@@ -29,7 +29,6 @@
 #include <eas/thread.h>
 
 #include <eas/kernel.h>
-#include <sched.h>
 
 #include "test_kernel.h"
 
@@ -138,8 +137,8 @@ static void test_blocking_wait_and_set(void)
 
 	TEST_ASSERT_EQ(waiter_done, 1, "waiter not woken by setter");
 
-	ksched_remove_from_ready(&waiter_thread);
-	ksched_remove_from_ready(&setter_thread);
+	eas_thread_delete(&waiter_thread);
+	eas_thread_delete(&setter_thread);
 	printk("  blocking wait/set OK\n");
 }
 
@@ -195,8 +194,8 @@ static void test_multiple_waiters(void)
 	TEST_ASSERT_EQ(multi_done[2], 1, "waiter 2 not woken");
 
 	for (int i = 0; i < 3; i++)
-		ksched_remove_from_ready(&multi_waiters[i]);
-	ksched_remove_from_ready(&multi_setter);
+		eas_thread_delete(&multi_waiters[i]);
+	eas_thread_delete(&multi_setter);
 	printk("  multiple waiters OK\n");
 }
 
@@ -230,7 +229,7 @@ static void test_wait_timeout(void)
 
 	TEST_ASSERT_EQ(timeout_ret, -ETIMEDOUT, "wait did not time out");
 
-	ksched_remove_from_ready(&timeout_thread);
+	eas_thread_delete(&timeout_thread);
 	printk("  wait timeout OK\n");
 }
 

@@ -41,6 +41,8 @@
 /* Threads parked by eas_thread_exit() awaiting the idle reaper. */
 static struct mlist g_dead_list = MLIST_INIT(g_dead_list);
 
+static void thread_reclaim_locked(struct eas_thread *thread, void **stack_out, bool *free_tcb_out);
+
 /* ---- Public API ---------------------------------------------------------*/
 
 struct eas_thread *eas_thread_create(struct eas_thread *storage, const char *name, int priority,
@@ -65,9 +67,26 @@ struct eas_thread *eas_thread_create(struct eas_thread *storage, const char *nam
 
 	/* Allocate thread object if not provided.  Dynamic threads use
 	 * the default kernel heap (eas_malloc family); a raw heap handle
-	 * of NULL is an error at the eas_heap_* layer, not "default". */
+	 * of NULL is an error at the eas_heap_* layer, not "default".
+	 *
+	 * Reusing caller-provided storage: detach any prior linkage and
+	 * reclaim its arch context / heap stack before allocating a new
+	 * stack or zeroing the TCB.  Fresh (zeroed) storage is a no-op;
+	 * heap-allocated storage is uninitialized and never inspected. */
 	if (storage != NULL) {
+		if (storage == g_current_thread || storage == g_idle_thread)
+			return NULL;
 		t = storage;
+
+		void *old_stack = NULL;
+		unsigned int key = eas_enter_critical();
+
+		ksched_detach_thread(t);
+		thread_reclaim_locked(t, &old_stack, NULL);
+		eas_exit_critical(key);
+
+		if (old_stack != NULL)
+			eas_free(old_stack);
 	} else {
 		t = eas_malloc(sizeof(*t));
 		if (t == NULL)
@@ -78,23 +97,10 @@ struct eas_thread *eas_thread_create(struct eas_thread *storage, const char *nam
 	if (stack == NULL) {
 		stack = eas_malloc(stack_size);
 		if (stack == NULL) {
-			if (storage == NULL)
+			if (heap_tcb)
 				eas_free(t);
 			return NULL;
 		}
-	}
-
-	/* Reusing a caller-provided control block whose thread exited
-	 * but was not yet reaped: unlink it from wherever it is still
-	 * parked so the lists stay consistent before the memset below
-	 * wipes the linkage.  Fresh (zeroed) storage has no linkage and
-	 * is skipped; heap-allocated storage is uninitialized and must
-	 * not be inspected at all. */
-	if (storage != NULL) {
-		if (mlist_node_in_list(&t->state_node))
-			mlist_remove(&t->state_node);
-		if (mlist_node_in_list(&t->wait_node))
-			mlist_remove(&t->wait_node);
 	}
 
 	memset(t, 0, sizeof(*t));
@@ -131,14 +137,29 @@ struct eas_thread *eas_thread_create(struct eas_thread *storage, const char *nam
 	memset(t->stack_base, EAS_STACK_GUARD_BYTE, CONFIG_STACK_GUARD_SIZE);
 #endif
 
-	/* Build the initial stack frame (arch-specific). */
+	/* Build the initial stack frame (arch-specific).  A NULL sp signals
+	 * arch-side allocation failure (e.g. hardware CSA exhaustion). */
 	arch_stack_init(t, entry, arg);
+	if (t->sp == NULL) {
+		if (heap_stack) {
+			t->stack_base = NULL;
+			t->flags &= ~EAS_THREAD_FLAG_HEAP_STACK;
+			eas_free(stack);
+		}
+		if (heap_tcb)
+			eas_free(t);
+		return NULL;
+	}
 
 	/* Preemption point: ksched_add_to_ready() returns true when the new
 	 * thread outranks the current one -- yield so it runs immediately.
 	 * Skipped during early boot (returns false when no thread is
 	 * running). */
-	if (ksched_add_to_ready(t))
+	unsigned int ready_key = eas_enter_critical();
+	bool switch_required = ksched_add_to_ready(t);
+
+	eas_exit_critical(ready_key);
+	if (switch_required)
 		eas_sched_yield();
 
 	return t;
@@ -299,26 +320,45 @@ static bool thread_release_mutexes(struct eas_thread *thread)
 	return switch_required;
 }
 
-/* Free a terminated thread's heap-owned memory (its static parts are
- * the caller's business).  Stack first: the flags live in the TCB. */
-static void thread_free(struct eas_thread *thread)
+/* Detach ownership of @p thread's arch context and heap allocations while
+ * IRQ-locked so concurrent reuse/delete/reap cannot double-free or touch a
+ * freshly reused static TCB.  Caller frees outside the critical section. */
+static void thread_reclaim_locked(struct eas_thread *thread, void **stack_out, bool *free_tcb_out)
 {
-	if (thread->flags & EAS_THREAD_FLAG_HEAP_STACK)
-		eas_free(thread->stack_base);
-	if (thread->flags & EAS_THREAD_FLAG_HEAP_TCB)
-		eas_free(thread);
+	*stack_out = NULL;
+	if (free_tcb_out != NULL) {
+		*free_tcb_out = (thread->flags & EAS_THREAD_FLAG_HEAP_TCB) != 0;
+		thread->flags &= ~EAS_THREAD_FLAG_HEAP_TCB;
+	}
+	arch_thread_cleanup(thread);
+	if (thread->flags & EAS_THREAD_FLAG_HEAP_STACK) {
+		*stack_out = thread->stack_base;
+		thread->stack_base = NULL;
+		thread->flags &= ~EAS_THREAD_FLAG_HEAP_STACK;
+	}
 }
 
 void kthread_reap(void)
 {
-	struct mlist_node *pos;
-	struct mlist_node *tmp;
+	for (;;) {
+		void *stack = NULL;
+		bool free_tcb = false;
+		unsigned int key = eas_enter_critical();
+		struct mlist_node *node = mlist_remove_head(&g_dead_list);
+		struct eas_thread *thread = NULL;
 
-	mlist_for_each_safe(&g_dead_list, pos, tmp) {
-		struct eas_thread *thread = mlist_entry(pos, struct eas_thread, state_node);
+		if (node != NULL) {
+			thread = mlist_entry(node, struct eas_thread, state_node);
+			thread_reclaim_locked(thread, &stack, &free_tcb);
+		}
+		eas_exit_critical(key);
 
-		mlist_remove(&thread->state_node);
-		thread_free(thread);
+		if (thread == NULL)
+			break;
+		if (stack != NULL)
+			eas_free(stack);
+		if (free_tcb)
+			eas_free(thread);
 	}
 }
 
@@ -366,20 +406,27 @@ void eas_thread_delete(struct eas_thread *thread)
 		return;
 	}
 
+	void *stack = NULL;
+	bool free_tcb = false;
 	unsigned int key = eas_enter_critical();
 
 	/* A waiter woken from the target's mutexes may outrank us. */
 	bool switch_required = thread_release_mutexes(thread);
 	ksched_detach_thread(thread);
+	thread_reclaim_locked(thread, &stack, &free_tcb);
 
 	eas_exit_critical(key);
 
+	/* The target is not running on this (single) core, so its TCB
+	 * and stack are dormant and can be freed synchronously before
+	 * any preemption switch. */
+	if (stack != NULL)
+		eas_free(stack);
+	if (free_tcb)
+		eas_free(thread);
+
 	if (switch_required)
 		eas_sched_yield();
-
-	/* The target is not running on this (single) core, so its TCB
-	 * and stack are dormant and can be freed synchronously. */
-	thread_free(thread);
 }
 
 void eas_thread_suspend(struct eas_thread *thread)

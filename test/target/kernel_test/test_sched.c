@@ -21,8 +21,8 @@
  *
  * Threading note: the shell task runs at priority 10.  Worker threads
  * are created at priority 15 (higher) or 10 (same) depending on what
- * each sub-test wants to prove.  Every worker parks in a long sleep
- * after recording so it can be torn down with ksched_remove_from_ready.
+ * each sub-test wants to prove.  Workers sleep after recording until
+ * the test deletes them and releases their saved contexts.
  */
 
 #include <eas/thread.h>
@@ -34,7 +34,6 @@
 #include <string.h>
 
 #include <eas/config.h>
-#include <sched.h>
 
 #include "test_kernel.h"
 
@@ -148,7 +147,7 @@ static void test_lock_defers_higher_priority(void)
 
 	printk("  lock defers higher-priority OK\n");
 
-	ksched_remove_from_ready(&g_worker);
+	eas_thread_delete(&g_worker);
 }
 
 /* ---- yield under lock is deferred -------------------------------------- */
@@ -189,7 +188,7 @@ static void test_yield_under_lock_is_deferred(void)
 
 	printk("  yield under lock deferred OK\n");
 
-	ksched_remove_from_ready(&g_worker);
+	eas_thread_delete(&g_worker);
 }
 
 /* ---- yield without lock actually switches ------------------------------ */
@@ -220,7 +219,7 @@ static void test_yield_without_lock_switches(void)
 
 	printk("  yield without lock switches OK\n");
 
-	ksched_remove_from_ready(&g_worker);
+	eas_thread_delete(&g_worker);
 }
 
 /* ---- nested unlock only reschedules at the outermost level ------------- */
@@ -253,7 +252,7 @@ static void test_nested_unlock_only_reschedules_at_zero(void)
 
 	printk("  nested unlock reschedules at zero OK\n");
 
-	ksched_remove_from_ready(&g_worker);
+	eas_thread_delete(&g_worker);
 }
 
 /* ---- round-robin time slicing (SCHED_RR only) --------------------------- */

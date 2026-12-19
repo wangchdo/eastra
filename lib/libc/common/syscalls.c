@@ -32,6 +32,7 @@
 
 #include <eas/config.h>
 #include <eas/console.h>
+#include <eas/arch.h>
 
 /* Link-time existence proof for unreachable-but-referenced
  * lifecycle calls: hanging mirrors the kernel's own abort path
@@ -39,7 +40,7 @@
 static __attribute__((noreturn)) void hang(void)
 {
 	for (;;)
-		__asm volatile("wfi");
+		arch_cpu_idle();
 }
 
 int _write(int fd, const void *buf, size_t len)

@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% set compatible = ["infineon,tc397-tft"] %}
+{% set required = ["width", "height", "cs-pin", "sclk-pin", "mosi-pin", "backlight-pin"] %}
+{% set init = "late" %}
+#include "display_tc397_prv.h"
+{% for n in nodes %}
+DISPLAY_TC397_DEVICE_DEFINE({{ prefix }}_{{ n.unit }}, "{{ n.label or n.name }}",
+    .width = {{ n.props["width"] }}, .height = {{ n.props["height"] }},
+    .cs = { {{ n.props["cs-pin"][0] }}, {{ n.props["cs-pin"][1] }} },
+    .sclk = { {{ n.props["sclk-pin"][0] }}, {{ n.props["sclk-pin"][1] }} },
+    .mosi = { {{ n.props["mosi-pin"][0] }}, {{ n.props["mosi-pin"][1] }} },
+    .backlight = { {{ n.props["backlight-pin"][0] }}, {{ n.props["backlight-pin"][1] }} },
+);
+{% endfor %}

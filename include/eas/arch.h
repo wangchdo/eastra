@@ -89,9 +89,22 @@ void arch_syscall_start(struct eas_thread *thread);
  * @param arg        Argument passed to @p entry.
  *
  * The arch layer is expected to populate the thread's saved stack
- * pointer itself by calling @ref eas_thread_sp_set.
+ * pointer itself by calling @ref eas_thread_sp_set.  If arch-side
+ * context allocation fails (e.g. hardware CSA exhaustion), leave the
+ * saved stack pointer NULL so eas_thread_create() aborts cleanly.
  */
 void arch_stack_init(struct eas_thread *thread, void (*entry)(void *arg), void *arg);
+
+/* Called only after the thread is dormant, before its TCB/stack is reused
+ * or freed. TriCore uses this to release the saved hardware CSA chain. */
+#ifdef CONFIG_ARCH_THREAD_CLEANUP
+void arch_thread_cleanup(struct eas_thread *thread);
+#else
+static inline void arch_thread_cleanup(struct eas_thread *thread)
+{
+	(void)thread;
+}
+#endif
 
 /* ---- Interrupt / critical-section control -------------------------------*/
 

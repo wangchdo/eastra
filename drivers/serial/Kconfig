@@ -14,7 +14,7 @@ if SERIAL
 
 config UART_16550
 	bool "NS16550 UART driver"
-	default y if !ARCH_ARM64 && !ARCH_ARM
+	default y if !ARCH_ARM64 && !ARCH_ARM && !ARCH_TRICORE
 	help
 	  Driver for the NS16550A-compatible UART, as found on the QEMU
 	  virt machine.
@@ -49,5 +49,10 @@ config UART_NRFX
 	  into a software ring.  Pins are muxed by the driver itself
 	  (per-peripheral PSEL routing), so boards carry no pinctrl
 	  groups.  Instances are declared via device-tree generation.
+
+config UART_TC3XX
+	bool "Infineon TC3xx ASCLIN UART"
+	depends on SOC_TC397
+	default y
 
 endif # SERIAL

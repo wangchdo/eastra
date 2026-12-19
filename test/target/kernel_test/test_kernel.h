@@ -51,4 +51,8 @@ int test_msgq_run(void);
 int test_work_run(void);
 int test_fp_run(void);
 
+#ifdef CONFIG_ARCH_TRICORE
+unsigned int test_tricore_free_csa(void);
+#endif
+
 #endif /* TEST_TARGET_KERNEL_TEST_KERNEL_H */

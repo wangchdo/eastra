@@ -172,6 +172,19 @@ ssize_t stream_write(struct uart_stream *stream, const void *buf, size_t size)
 	if (stream->tx_ringbuf.buffer == NULL)
 		return -EINVAL;
 
+	/* Poll-only UARTs have no TX interrupt to drain the ring. Use their
+	 * mandatory polling operation instead of blocking on a full ring. */
+	const struct uart_driver_ops *ops = uart_ops(stream->uart_dev);
+	if (ops == NULL || ops->poll_send == NULL)
+		return -ENODEV;
+	if (ops->irq_sendbuf == NULL || ops->irq_tx_enable == NULL) {
+		const uint8_t *bytes = buf;
+
+		for (size_t i = 0; i < size; i++)
+			uart_poll_send(stream->uart_dev, bytes[i]);
+		return (ssize_t)size;
+	}
+
 	const uint8_t *p = buf;
 	size_t remaining = size;
 

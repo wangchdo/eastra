@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+config SAMPLE_TC397_LVGL
+	bool "TC397 TFT LVGL demo"
+	depends on BOARD_KIT_A2G_TC397_5V_TFT && LVGL
+	help
+	  A 320x240 dashboard with an animated progress bar, uptime,
+	  CPU load and an LED heartbeat driven by an independent thread.

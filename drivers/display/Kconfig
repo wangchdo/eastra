@@ -35,4 +35,11 @@ config DISPLAY_FSMC_STM32_LOG_LEVEL
 	  Compile-time ceiling for the lcd log module (0 off, 1 err,
 	  2 wrn, 3 inf, 4 dbg).
 
+config DISPLAY_TC397_TFT
+	bool "TC397 TFT kit serial bridge and ILI9341"
+	depends on DISPLAY && SOC_TC397
+	help
+	  GPIO-driven 10-bit command / 16-bit data interface to the
+	  KIT_A2G_TC397_5V_TFT LCD bridge. Landscape 320x240 RGB565.
+
 endmenu

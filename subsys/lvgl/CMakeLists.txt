@@ -41,7 +41,7 @@ if(CONFIG_LVGL)
     # The freestanding subset of the upstream tree: everything that
     # is self-gating through lv_conf.h, nothing that needs a host
     # OS or a GPU SDK (draw/nxp, draw/vg_lite, draw/nanovg, ...,
-    # src/drivers, src/libs, demos and the per-OS osal/stdlib
+    # src/drivers, optional src/libs, demos and the per-OS osal/stdlib
     # backends stay out -- LV_OS_NONE compiles the osal entries to
     # empty translation units).
     file(GLOB EAS_LVGL_SRCS
@@ -59,6 +59,8 @@ if(CONFIG_LVGL)
         ${EAS_LVGL_ROOT}/src/indev/*.c
         ${EAS_LVGL_ROOT}/src/layouts/*.c
         ${EAS_LVGL_ROOT}/src/layouts/*/*.c
+        # lv_init() always registers the built-in binary image decoder.
+        ${EAS_LVGL_ROOT}/src/libs/bin_decoder/*.c
         ${EAS_LVGL_ROOT}/src/misc/*.c
         ${EAS_LVGL_ROOT}/src/osal/*.c
         ${EAS_LVGL_ROOT}/src/stdlib/*.c

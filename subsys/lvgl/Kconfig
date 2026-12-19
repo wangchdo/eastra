@@ -9,6 +9,7 @@ menu "LVGL"
 
 config LVGL
 	bool "LVGL graphics library"
+	select INPUT
 	default n
 	help
 	  LVGL v9 with the eastra port (subsys/lvgl/lv_port.c):

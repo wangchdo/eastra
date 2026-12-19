@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{% set compatible = ["infineon,tc3xx-asclin"] %}
+{% set required = ["reg", "clock-frequency", "pinmux-reg", "tx-pin", "rx-pin"] %}
+{% set init = "early" %}
+#include "uart_tc3xx_prv.h"
+{% for n in nodes %}
+UART_TC3XX_DEVICE_DEFINE({{ prefix }}_{{ n.unit }}, "{{ n.label or n.name }}",
+    .base = {{ n.reg[0].addr | hex }},
+    .baudrate = {{ n.props["current-speed"] | default(115200) }},
+    .clock_frequency = {{ n.props["clock-frequency"] }},
+    .pinmux_reg = {{ n.props["pinmux-reg"] | hex }},
+    .tx_pin = {{ n.props["tx-pin"] }}, .rx_pin = {{ n.props["rx-pin"] }},
+    .tx_mode = 0x90, .rx_mode = 0x10,
+);
+{% endfor %}

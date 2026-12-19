@@ -87,7 +87,7 @@ static void test_sleep_wakes_after_duration(void)
 	printk("  sleep wakes after duration: elapsed=%d ticks (min %d)\n", (int)ctx.elapsed,
 	       (int)min_ticks);
 
-	ksched_remove_from_ready(&sleep_test_thread);
+	eas_thread_delete(&sleep_test_thread);
 }
 
 /* ---- sleep(0) yields without blocking ---------------------------------- */
@@ -156,7 +156,7 @@ static void test_priority_ordering(void)
 	printk("  priority ordering: %d %d %d\n", ctx.order[0], ctx.order[1], ctx.order[2]);
 
 	for (int i = 0; i < 3; i++)
-		ksched_remove_from_ready(&prio_threads[i]);
+		eas_thread_delete(&prio_threads[i]);
 }
 
 /* ---- lifecycle: exit / entry-return / suspend / delete ------------------ */

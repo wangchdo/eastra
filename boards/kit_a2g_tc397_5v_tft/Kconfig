@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+config BOARD_KIT_A2G_TC397_5V_TFT
+	bool
+	default y
+	select SOC_TC397
+
+config RAM_BASE
+	hex
+	default 0xd0000000
+
+config RAM_SIZE
+	int
+	default 245760

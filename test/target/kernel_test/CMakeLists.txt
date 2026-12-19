@@ -29,8 +29,14 @@ eas_library(eas_test_target
     DEPENDS eas_shell
     WHOLE_ARCHIVE
 )
-target_include_directories(eas_test_target PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${EAS_ROOT}/test/target
-    ${EAS_ROOT}/kernel
-)
+if(CONFIG_TEST)
+    target_include_directories(eas_test_target PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${EAS_ROOT}/test/target
+        ${EAS_ROOT}/kernel
+    )
+endif()
+
+if(CONFIG_TEST AND CONFIG_ARCH_TRICORE)
+    target_sources(eas_test_target PRIVATE test_tricore.c)
+endif()

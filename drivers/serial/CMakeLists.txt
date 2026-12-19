@@ -23,3 +23,7 @@ endif()
 if(CONFIG_UART_NRFX)
     target_sources(eas_serial PRIVATE uart_nrfx.c)
 endif()
+
+if(CONFIG_UART_TC3XX)
+    target_sources(eas_serial PRIVATE uart_tc3xx.c)
+endif()

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+config SOC_TC397
+	bool
+	select ARCH_TRICORE
+
+config TC3XX_STM_HZ
+	int
+	default 100000000

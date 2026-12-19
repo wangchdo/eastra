@@ -39,7 +39,6 @@
 #include <eas/thread.h>
 
 #include <eas/kernel.h>
-#include <sched.h>
 
 #include "test_kernel.h"
 
@@ -113,10 +112,11 @@ static void test_unlock_by_non_holder(void)
 /* ---- helper threads ------------------------------------------------------ */
 
 /* The low / medium / high helpers every multi-thread test in this file
- * shares: cases run sequentially and park/detach between runs, so one
+ * shares: cases run sequentially and delete their workers between runs, so one
  * set of stacks serves all of them -- critical on RAM-tight targets
  * (96 KB b-l475, 128 KB STM32F407 with LVGL). */
 static struct eas_thread helper_thread[3];
+static struct eas_thread *active_helpers[3];
 static char helper_stack[3][TEST_STACK_SMALL];
 
 enum {
@@ -127,19 +127,19 @@ enum {
 
 static void helper_start(int which, const char *name, int prio, void (*entry)(void *))
 {
-	eas_thread_create(&helper_thread[which], name, prio, helper_stack[which],
-			  sizeof(helper_stack[which]), entry, NULL);
+	active_helpers[which] =
+		eas_thread_create(&helper_thread[which], name, prio, helper_stack[which],
+				  sizeof(helper_stack[which]), entry, NULL);
 }
 
-/* Park what is left of the helpers -- off every scheduler list -- so
- * that the next test can start over in the same control blocks. */
-static void helper_park(void)
+/* Delete only started helpers. Detaching alone would leave the saved
+ * architecture context allocated when the next case reuses the TCB. */
+static void helper_delete_all(void)
 {
-	unsigned int key = eas_enter_critical();
-
-	for (int i = 0; i < 3; i++)
-		ksched_detach_thread(&helper_thread[i]);
-	eas_exit_critical(key);
+	for (int i = 0; i < 3; i++) {
+		eas_thread_delete(active_helpers[i]);
+		active_helpers[i] = NULL;
+	}
 }
 
 /* ---- blocking hand-off --------------------------------------------------- */
@@ -188,7 +188,7 @@ static void test_blocking_handoff(void)
 	TEST_ASSERT_TRUE(holder_ran, "holder never acquired");
 	TEST_ASSERT_TRUE(blocker_ran, "blocker never acquired after unlock");
 
-	helper_park();
+	helper_delete_all();
 	printk("  blocking hand-off OK\n");
 }
 
@@ -249,7 +249,7 @@ static void test_priority_inheritance(void)
 	TEST_ASSERT_EQ(eas_thread_get_priority(&helper_thread[HELPER_LOW]), 10,
 		       "holder priority not restored after unlock");
 
-	helper_park();
+	helper_delete_all();
 	printk("  priority inheritance OK\n");
 }
 
@@ -323,7 +323,7 @@ static void test_handoff_to_highest_waiter(void)
 	TEST_ASSERT_EQ(order_mid_rank, 2, "the medium thread was not second to get the lock (got)");
 	TEST_ASSERT_EQ(order_low_rank, 3, "the releasing thread did not come last (got)");
 
-	helper_park();
+	helper_delete_all();
 	printk("  hand-off to the highest-priority waiter OK\n");
 }
 
@@ -375,7 +375,7 @@ static void test_waiter_timeout_lifts_the_boost(void)
 	TEST_ASSERT_EQ(lapse_high_rc, -ETIMEDOUT, "the waiter did not time out (got)");
 	TEST_ASSERT_EQ(lapse_low_prio, 10, "holder still boosted after its waiter gave up (got)");
 
-	helper_park();
+	helper_delete_all();
 	printk("  waiter timeout lifts the boost OK\n");
 }
 
@@ -455,7 +455,7 @@ static void test_inheritance_through_a_chain(void)
 	TEST_ASSERT_EQ(eas_thread_get_priority(&helper_thread[HELPER_LOW]), 10,
 		       "low thread not back to its own priority (got)");
 
-	helper_park();
+	helper_delete_all();
 	printk("  inheritance through a chain of locks OK\n");
 }
 
@@ -519,7 +519,7 @@ static void test_deadlock_is_refused(void)
 	TEST_ASSERT_EQ(eas_thread_get_priority(&helper_thread[HELPER_LOW]), 10,
 		       "low thread not back to its own priority (got)");
 
-	helper_park();
+	helper_delete_all();
 	printk("  deadlock refused with -EDEADLK OK\n");
 }
 
@@ -588,7 +588,7 @@ static void test_set_priority_is_the_base(void)
 	TEST_ASSERT_EQ(base_prio_after, 15,
 		       "the release did not land the holder on its new base (got)");
 
-	helper_park();
+	helper_delete_all();
 	printk("  set priority is the base priority OK\n");
 }
 
@@ -637,7 +637,7 @@ static void test_lock_rejected_while_scheduler_locked(void)
 
 	/* Cleanup also exercises force-release: the worker still holds
 	 * edeadlk_other, deleting it must free the mutex. */
-	eas_thread_delete(&helper_thread[HELPER_LOW]);
+	helper_delete_all();
 	TEST_ASSERT_NULL(edeadlk_other.holder, "helper mutex not force-released by delete");
 
 	printk("  lock rejected while scheduler locked OK\n");

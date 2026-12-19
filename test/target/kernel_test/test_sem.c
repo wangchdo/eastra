@@ -29,7 +29,6 @@
 #include <string.h>
 
 #include <eas/kernel.h>
-#include <sched.h>
 
 #include "test_kernel.h"
 
@@ -176,8 +175,8 @@ static void test_blocking_take_and_give(void)
 
 	printk("  blocking take/give OK\n");
 
-	ksched_remove_from_ready(&sem_consumer_thread);
-	ksched_remove_from_ready(&sem_producer_thread);
+	eas_thread_delete(&sem_consumer_thread);
+	eas_thread_delete(&sem_producer_thread);
 }
 
 /* ---- scheduler-lock rejection ------------------------------------------- */

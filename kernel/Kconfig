@@ -179,6 +179,15 @@ config WORKQUEUE_THREAD_PRIORITY
 
 endif # WORKQUEUE
 
+config ARCH_THREAD_CLEANUP
+	bool
+	default n
+	help
+	  Selected by architectures whose threads own out-of-band hardware
+	  context records (such as TriCore CSAs) that must be released via
+	  arch_thread_cleanup() when a dormant thread is deleted, reaped, or
+	  has its static TCB reused.
+
 config ASSERT
 	bool "Kernel assertions"
 	default y
