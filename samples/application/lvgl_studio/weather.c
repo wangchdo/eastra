@@ -15,6 +15,7 @@
  */
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <eas/log.h>
@@ -108,14 +109,18 @@ bool studio_weather_fetch(const char *peer_ip)
 		studio_weather.code = v / 10; /* json_num ×10; code is an integer */
 
 	if (ok) {
+		int t = studio_weather.temp_c10;
+
 		studio_weather.valid = true;
 		studio_weather.fails = 0;
 		/* The log formatter has no "%%" escape (it echoes the
-		 * percent sign twice): spell the unit out. */
-		EAS_LOG_INF(studio, "weather %d.%d°C code=%d hum=%d percent wind=%d.%d km/h",
-			    studio_weather.temp_c10 / 10, studio_weather.temp_c10 % 10,
-			    studio_weather.code, studio_weather.humidity,
-			    studio_weather.wind_k10 / 10, studio_weather.wind_k10 % 10);
+		 * percent sign twice): spell the unit out.  The sign
+		 * leads the whole part: C's / and % truncate toward zero,
+		 * so -2 printed "0.-2". */
+		EAS_LOG_INF(studio, "weather %s%d.%d°C code=%d hum=%d percent wind=%d.%d km/h",
+			    t < 0 ? "-" : "", abs(t) / 10, abs(t) % 10, studio_weather.code,
+			    studio_weather.humidity, studio_weather.wind_k10 / 10,
+			    studio_weather.wind_k10 % 10);
 	}
 	return ok;
 }

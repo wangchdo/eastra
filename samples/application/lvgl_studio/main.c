@@ -1073,13 +1073,16 @@ static void studio_timer_cb(lv_timer_t *t)
 					lv_label_set_text(weather_detail_label, "update failed");
 				}
 			} else if (studio_weather.temp_c10 != last_wx_temp) {
-				last_wx_temp = studio_weather.temp_c10;
+				int t = studio_weather.temp_c10;
+
+				last_wx_temp = t;
+				/* The sign leads the whole part: C's / and %
+				 * truncate toward zero, so -2 printed "0.-2". */
 				lv_label_set_text_fmt(weather_label,
-						      "%d.%d"
+						      "%s%d.%d"
 						      "\xC2\xB0"
 						      "C",
-						      studio_weather.temp_c10 / 10,
-						      studio_weather.temp_c10 % 10);
+						      t < 0 ? "-" : "", abs(t) / 10, abs(t) % 10);
 				lv_label_set_text_fmt(weather_detail_label, "%s  %d%%  %d km/h",
 						      studio_weather_desc(studio_weather.code),
 						      studio_weather.humidity,
