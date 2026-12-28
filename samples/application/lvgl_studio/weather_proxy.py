@@ -17,7 +17,7 @@ internet access itself, e.g. over Wi-Fi):
 
     python weather_proxy.py            # listens on TCP 0.0.0.0:8080
 
-Answers are cached for 10 minutes: the board polls every 30 min,
+Answers are cached for 10 minutes: the board polls every 15 min,
 but a cache keeps repeated fetches (reboots, retries) off the
 upstream API.  When every upstream is unreachable the proxy
 answers 503 immediately (with a 30 s negative cache), so the

@@ -39,6 +39,6 @@ extern struct studio_weather studio_weather;
 bool studio_weather_fetch(const char *peer_ip);
 
 /** WMO weather code -> short Chinese description (UTF-8) for the
- * LCD; the glyphs live in wx_cn_16.c (Noto Sans SC subset). */
+ * LCD; the glyphs live in wx_cn_24.c (Noto Sans SC subset). */
 const char *studio_weather_desc(int code);
 #endif

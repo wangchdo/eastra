@@ -7,7 +7,7 @@
  * @file
  * @brief Weather fetch + JSON parse for the studio display
  *
- * The worker thread calls studio_weather_fetch() every 30 min;
+ * The worker thread calls studio_weather_fetch() every 15 min;
  * it does one blocking HTTP GET to the discovered peer's weather
  * proxy (which fronts open-meteo.com over HTTPS) and extracts
  * the current conditions with simple key searches -- no JSON

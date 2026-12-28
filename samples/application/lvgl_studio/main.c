@@ -7,26 +7,31 @@
  * @file
  * @brief LVGL studio -- a rich touch application for the Explorer panel
  *
- * Three touch pages on the 800x480 panel (top buttons switch):
+ * Four touch pages on the 800x480 panel (top buttons switch):
  *
- *   Dash      big software clock with a seconds ring, a settable
- *             date (no battery-backed RTC on this board, so the
- *             time starts at 00:00:00 and runs on the kernel tick),
- *             and two arc gauges -- the board potentiometer (PA5)
- *             read live by the worker thread, plus an animated
- *             fake load.
+ *   Dash      big software clock (no battery-backed RTC on this
+ *             board, so the time starts at 12:00:00 and runs on
+ *             the kernel tick until SNTP moves the anchor), a
+ *             weather card fed by weather.c, and three arc gauges
+ *             read live by the worker thread: the board
+ *             potentiometer (PA5), free heap, and CPU load.
  *   Recorder  touch-controlled microphone recording through the
  *             ES8388 codec / I2S2ext capture path: tap REC to take
  *             up to 5 s (a live level meter rides the capture
- *             interrupts), PLAY echoes it out of the speaker.
+ *             interrupts), PLAY echoes it out of the speaker, and
+ *             a slider sets the codec's output volume.
  *   Controls  the two user LEDs behind switches, and a slider
  *             driving DAC1_OUT1 (PA4) from 0 to 3300 mV.
+ *   Sensors   the QMA6100P accelerometer (three +-2 g bars), the
+ *             ST480MC magnetometer as a compass ring, and DHT11
+ *             temperature/humidity cards.
  *
  * Threading: the LVGL port runs its own thread; a "studio" worker
  * thread owns the slow/blocking hardware work (audio open/capture/
- * playback, ADC polling).  The two sides meet only through small
- * volatile fields -- UI events set request flags, the worker
- * updates progress/level, and a 100 ms lv_timer paints them.
+ * playback, ADC and sensor polling, the SNTP and weather
+ * exchanges).  The two sides meet only through small volatile
+ * fields -- UI events set request flags, the worker updates
+ * progress/level, and a 100 ms lv_timer paints them.
  *
  * Diagnostics: the sample has no shell command, so everything it
  * reports -- display/touch/sensor bring-up, the discovered SNTP
@@ -376,8 +381,8 @@ static void do_play(void)
 
 /* No battery-backed RTC on this board: the clock derives from the
  * kernel tick (crystal-driven, accurate).  A base epoch and the
- * tick at that moment anchor the display; SNTP sync or the +/-
- * buttons just move the base. */
+ * tick at that moment anchor the display; an SNTP sync just moves
+ * the base. */
 static unsigned int clock_base_epoch = 12u * 3600u; /* 12:00:00 */
 static unsigned int clock_base_tick;
 
@@ -502,8 +507,8 @@ static void studio_worker(void *arg)
 
 		/* Weather fetch from the discovered peer: right after
 		 * the first SNTP sync (or 10 s after boot as the
-		 * fallback), then every 30 min.  The HTTP exchange
-		 * takes ~2 s (DNS + TCP + response); the worker blocks
+		 * fallback), then every 15 min.  The HTTP exchange
+		 * takes ~2 s (TCP + response); the worker blocks
 		 * here, which the LVGL timer is fine with (it runs on
 		 * its own thread).  Early misses retry fast;
 		 * persistent failures back off to a minute. */

@@ -5,17 +5,18 @@
 menu "LVGL studio application"
 
 config SAMPLE_LVGL_STUDIO
-	bool "LVGL studio: clock, touch recorder, hardware controls"
+	bool "LVGL studio: dashboard, recorder, controls, sensors"
 	depends on LVGL
 	default n
 	help
-	  A rich touch application for the ALIENTEK Explorer panel:
-	  a software clock with a seconds ring and a settable date,
-	  a touch-controlled microphone recorder with a live level
-	  meter and playback, and a hardware controls page (the two
-	  user LEDs, and a DAC slider wired to DAC1_OUT1/PA4).  The
-	  dashboard arc gauges read the board potentiometer (PA5)
-	  live, and the clock syncs to the lab Pi over SNTP.
+	  A rich touch application for the ALIENTEK Explorer panel,
+	  four pages: a dashboard (software clock synced over SNTP,
+	  weather from the direct-cable peer, ring gauges for the board
+	  potentiometer (PA5), free heap and CPU load), a
+	  touch-controlled microphone recorder with a live level meter,
+	  playback and a volume slider, a hardware controls page (the
+	  two user LEDs, and a DAC slider wired to DAC1_OUT1/PA4), and a
+	  sensors page (accelerometer, magnetometer compass, DHT11).
 
 config SAMPLE_LVGL_STUDIO_LOG_LEVEL
 	int "LVGL studio log module maximum level"
@@ -39,10 +40,11 @@ config SAMPLE_LVGL_STUDIO_SNTP
 	  The worker periodically queries an SNTP server and sets the
 	  software clock from the answer, through the platform client
 	  (subsys/net/lib, CONFIG_SNTP).  The peer host is discovered
-	  at runtime: the worker pings across the local subnet and
-	  latches the first responder (the direct-cable PC or Pi).
-	  That host must run an SNTP server -- chronyd on the Pi,
-	  sntp_server.py on a Windows PC.
+	  at runtime: the DHCP lease's server (or gateway), else the
+	  SNTP_FALLBACK address once the interface is up without a
+	  lease -- on a direct-cable link that is the PC or Pi on the
+	  other end.  That host must run an SNTP server -- chronyd on
+	  the Pi, sntp_server.py on a Windows PC.
 
 config SAMPLE_LVGL_STUDIO_SNTP_FALLBACK
 	string "Fallback peer address when no DHCP server answers (a.b.c.d)"
