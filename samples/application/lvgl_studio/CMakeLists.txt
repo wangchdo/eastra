@@ -6,7 +6,7 @@
 # directory is a standalone build entry
 #   cmake -S samples/application/lvgl_studio -B build/lvgl_studio -DBOARD=stm32f407zg-explorer
 # (needs -DMANIFEST: the lvgl third-party checkout lives outside
-# the platform tree; run_board.py: --app samples/application/lvgl_studio --ext ..),
+# the platform tree; build.py: --app samples/application/lvgl_studio --ext ..),
 # or a module selected with -DMODULES=samples/application/lvgl_studio -- the app
 # overrides the board's weak main(), so never pair it with another
 # application sample.

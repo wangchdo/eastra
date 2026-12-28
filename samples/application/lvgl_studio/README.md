@@ -84,7 +84,7 @@ Needs `-DMANIFEST` for the LVGL third-party checkout.
 
 ```powershell
 # From the platform checkout (eastra/):
-python run_board.py --app samples/application/lvgl_studio --stm32 --full --ext ..\manifest.yaml
+python build.py --app samples/application/lvgl_studio --stm32 --full --ext ..\manifest.yaml
 
 # Or as a module on top of a platform build:
 cmake -B build/stm32 -DBOARD=stm32f407zg-explorer ^
@@ -100,7 +100,7 @@ cmake --build build/stm32 --target flash
 
 - **Hardware**: ALIENTEK Explorer STM32F407ZG, powered via USB.
 - **ST-Link**: USB cable to the on-board ST-Link (SWD).
-- **Serial**: the on-board CH340 USB-serial on **COM4** @ 115200
+- **Serial**: the on-board CH340 USB-serial on **COM8** @ 115200
   8N1 (for boot logs and `studio: clock synced` diagnostics).
 - **Ethernet**: a direct cable from the board's RJ45 to the lab
   Raspberry Pi's wired NIC.  The board is `192.168.10.10`; the
@@ -127,7 +127,7 @@ CONFIG_SAMPLE_LVGL_STUDIO_SNTP_PORT.)
 ### 3. Build and flash the board
 
 ```powershell
-python run_board.py --app samples/application/lvgl_studio --stm32 --full --run --ext ..\manifest.yaml
+python build.py --app samples/application/lvgl_studio --stm32 --full --run --ext ..\manifest.yaml
 ```
 
 `--run` flashes via OpenOCD and boots.  The serial console shows
@@ -147,7 +147,7 @@ the boot banner, then `eth: link up`, `net: eth0 up`, and about
 
 ### 5. (Optional) Shell commands
 
-The serial shell (`$` prompt on COM4) still works alongside the
+The serial shell (`$` prompt on COM8) still works alongside the
 UI -- `help` lists the commands.  Try `test_kernel` while
 watching the LOAD gauge climb.
 
