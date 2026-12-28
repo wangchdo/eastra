@@ -5,7 +5,7 @@ The Windows PC peer has no usable DNS service: the ICS
 SharedAccess service binds udp/53 even unconfigured (and ignores
 queries from outside its own subnet), and it cannot be stopped
 without a reboot.  The proxy therefore serves the port the board
-is configured with (default 5353; pair with
+is configured with (default 15353; pair with
 CONFIG_DNS_PORT), relaying queries verbatim to an upstream
 resolver (the Wi-Fi gateway, fallback 223.5.5.5) and the answer
 back -- replies come from the queried address, as the client's
