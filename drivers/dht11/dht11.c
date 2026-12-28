@@ -117,7 +117,9 @@ int dht11_read(uint16_t *humidity_x10, uint16_t *temp_x10)
 	if (((data[0] + data[1] + data[2] + data[3]) & 0xffu) != data[4])
 		return -1;
 
-	*humidity_x10 = (uint16_t)(((uint16_t)data[0] << 8) | data[1]);
-	*temp_x10 = (uint16_t)(((uint16_t)data[2] << 8) | data[3]);
+	/* Integer + decimal byte (one digit) -> x10, as documented.
+	 * The DHT11's decimal bytes read 0. */
+	*humidity_x10 = (uint16_t)(data[0] * 10u + data[1]);
+	*temp_x10 = (uint16_t)(data[2] * 10u + data[3]);
 	return 0;
 }
